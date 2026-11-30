@@ -37,6 +37,74 @@ natural-looking instructions (e.g. “put the red ball next to the box on your l
 # Training an Agent
 The [rl-starter-files](https://github.com/lcswillems/torch-rl) is a repository with examples on how to train `Minigrid` environments with RL algorithms. This code has been tested and is known to work with this environment. The default hyper-parameters are also known to converge.
 
+# 3D maze benchmark
+
+The benchmark uses local MiniGrid grids and walls to build cubic mazes. The
+model receives coordinates and six wall distances and navigates through one
+local MCP tool. The spectator window follows the model with a top-down floor
+map and a labeled 3D cutaway. It marks visited cells, the start, the goal, and
+passages up and down.
+
+Install the benchmark extra, then use the CLI for your subscription.
+
+```console
+python -m pip install -e '.[maze3d]'
+
+# ChatGPT Plus via Codex CLI
+codex login
+python -m minigrid.maze3d --client codex --model gpt-6.2-sol
+
+# Claude Pro via Claude Code
+claude auth login
+python -m minigrid.maze3d --client claude --model sonnet
+```
+
+The clients use their signed-in subscriptions. The runner uses an isolated
+working directory, disables built-in execution tools, and exposes a
+loopback-only maze server. For Codex it switches the selected model to direct
+tool calling in a temporary catalog and checks the advertised tools before
+starting an episode. Use Codex CLI 0.172.0 and Claude Code 2.1.332 or later.
+
+The terminal you launch from shows the client’s tool inventory and tool calls
+alongside the maze's move receipts. Add `--raw-events` for the original client
+JSON events and the maze receipts as JSON. On Linux, you can open the audit and
+spectator side by side from a new terminal using
+`xdg-terminal-exec -- python -m minigrid.maze3d --client codex --model gpt-5.6-luna`.
+
+In automated mode, each Codex episode starts a fresh `codex exec --json` session.
+The terminal displays its session ID, prompt, tool calls, and replies. Add
+`--show-reasoning` to request the detailed reasoning summaries Codex can
+publish, and `--transcript session.jsonl` to save all emitted events plus the
+maze's prompt, receipts, and outcome. The transcript contains the client-visible
+session. The model's private reasoning is unavailable.
+
+Use `--native-cli` on Linux to open the actual interactive client in a
+separate terminal alongside the maze. This requires `xdg-terminal-exec`.
+Claude Code runs in restricted mode. Codex attaches its terminal to a
+separate, locally audited app-server thread using the signed-in, file-backed
+Codex login.
+
+```console
+python -m minigrid.maze3d --client codex --model gpt-5.6-luna --native-cli --show-reasoning
+python -m minigrid.maze3d --client claude --model sonnet --native-cli
+```
+
+Use Ctrl+O in Claude Code to expand its transcript. During a benchmark, use
+the terminal for viewing so the model receives only the benchmark prompt and
+maze observations.
+
+The default run uses a single 5×5×5 maze with seed 0. Add `--full` to run
+five seeds per size from 5 through 15, stopping after the first size with zero
+solves. Add `--headless` to skip the window and `--output results.jsonl` to
+append episode records to a file. By default, JSONL goes to stdout and the
+audit and per-size summary go to stderr. Escape or closing the window ends the run.
+
+The maze stops when the model reaches the goal, enters a cell for the tenth
+time, or uses three move attempts per cell. Efficiency is shortest-path length
+divided by attempts on successful runs. The results characterize the models
+with their respective CLI harnesses on this 3D task. The benchmark is inspired
+by [MazeEval](https://arxiv.org/html/2507.20395v1).
+
 # Citation
 
 The original `gym-minigrid` environments were created as part of work done at [Mila](https://mila.quebec). The Dynamic obstacles environment were added as part of work done at [IAS in TU Darmstadt](https://www.ias.informatik.tu-darmstadt.de/) and the University of Genoa for mobile robot navigation with dynamic obstacles.
