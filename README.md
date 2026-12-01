@@ -87,6 +87,17 @@ python -m minigrid.mazes --list-constraints
 
 `python -m minigrid.maze3d` still works and is the same as `--maze 3d`.
 
+### Seeds
+
+Mazes are random but reproducible: the same seed and size always give the same
+maze. Door and key positions come from the seed together with the constraint
+setting, so `doors_keys` and `doors_keys=2` place doors differently on the same
+maze, and adding a constraint never changes the maze itself. Without `--seed`,
+every run uses seed 0, so repeated runs test the same maze. That is useful for
+checking how consistent a model is, because the model's own choices still vary
+from run to run. For results meant to generalize, use `--full` or several
+`--seed` values, and give every model the same seeds.
+
 A constraint such as `doors_keys` needs enough side branches in the maze. A
 seed that cannot hold it is skipped and the next one is used. The terminal says
 so, and the seed actually used is recorded with the run.
@@ -138,6 +149,13 @@ runs/
       board.mp4                              renders land here
   comparisons/                               side-by-side renders
 ```
+
+Every episode is saved automatically when it ends, whether the model solved it,
+failed, or was stopped (closing the window or Ctrl+C saves it as `cancelled`).
+Nothing is saved if the client check fails before the maze starts. `runs/` is
+relative to the folder you run the command from, so run it from the repository
+root or pass `--runs`. Videos are not made automatically; see
+[Replaying runs as video](#replaying-runs-as-video).
 
 Episode folders are named `<UTC start time>-<maze>-size<N>-seed<S>`, where the
 maze is `2d`, `3d`, or either with constraints, such as `3d-doors_keys2`.
