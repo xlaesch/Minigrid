@@ -3,6 +3,7 @@
     python -m minigrid.mazes --client claude --model sonnet
     python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys
     python -m minigrid.mazes --client claude --model sonnet --maze 3d --size 5
+    python -m minigrid.mazes --client claude --model sonnet --maze 2d-large
     python -m minigrid.mazes --client codex --model gpt-6.2-sol --constraint doors_keys=2 --full
     python -m minigrid.mazes --list-constraints
 
@@ -46,13 +47,19 @@ except ModuleNotFoundError as error:
 
 MAZES = {
     "2d": {"dims": 2, "size": 8, "full": (6, 8, 10, 12, 16, 20, 24, 30)},
+    "2d-large": {"dims": 2, "size": 40, "full": (32, 40, 48, 56, 64)},
     "3d": {"dims": 3, "size": 5, "full": tuple(range(5, 16))},
 }
 SEEDS_PER_SIZE = 5
 
 
 def fitting_seeds(
-    size: int, specs: list[str], count: int, start: int = 0, dims: int = 2
+    size: int,
+    specs: list[str],
+    count: int,
+    start: int = 0,
+    dims: int = 2,
+    kind: str | None = None,
 ) -> list[int]:
     """The first ``count`` seeds from ``start`` whose maze fits the constraints.
 
@@ -65,10 +72,10 @@ def fitting_seeds(
         if seed - start >= 50 * count:
             raise PlacementError(
                 f"Only {len(seeds)} of the seeds {start}-{seed - 1} fit "
-                f"{', '.join(specs)} in a size-{size} {dims}D maze"
+                f"{', '.join(specs)} in a size-{size} {kind or f'{dims}d'} maze"
             )
         try:
-            Maze(size, seed, registry.parse(specs), dims=dims)
+            Maze(size, seed, registry.parse(specs), dims=dims, kind=kind)
             seeds.append(seed)
         except PlacementError:
             pass
@@ -88,7 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--maze",
         choices=sorted(MAZES),
         default="2d",
-        help="2d (default) or 3d, Alex's cube",
+        help="2d (default), 2d-large (the 2D maze at 32-64 cells per side), "
+        "or 3d, Alex's cube",
     )
     choose.add_argument(
         "--constraint",
@@ -99,7 +107,9 @@ def build_parser() -> argparse.ArgumentParser:
         "(see --list-constraints)",
     )
     choose.add_argument(
-        "--size", type=int, help="Cells per side (default 8 for 2d, 5 for 3d)"
+        "--size",
+        type=int,
+        help="Cells per side (default 8 for 2d, 40 for 2d-large, 5 for 3d)",
     )
     choose.add_argument("--seed", type=int, default=0, help="First seed to try")
     choose.add_argument(
@@ -199,7 +209,9 @@ def main(argv: list[str] | None = None) -> int:
     def seeds(size: int) -> list[int]:
         if size not in seed_cache:
             count = SEEDS_PER_SIZE if args.full else 1
-            seed_cache[size] = fitting_seeds(size, specs, count, args.seed, dims)
+            seed_cache[size] = fitting_seeds(
+                size, specs, count, args.seed, dims, args.maze
+            )
             if not args.full and seed_cache[size][0] != args.seed:
                 print(
                     f"Seed {args.seed} cannot hold {', '.join(specs)}; "
@@ -252,7 +264,9 @@ def main(argv: list[str] | None = None) -> int:
             viewer = None if args.headless else open_viewer(stack, dims)
 
             def run(size: int, seed: int) -> Episode:
-                maze = Maze(size, seed, registry.parse(specs), dims=dims)
+                maze = Maze(
+                    size, seed, registry.parse(specs), dims=dims, kind=args.maze
+                )
                 print(
                     f"{args.client}/{args.model} | {maze.label} | "
                     f"size {size}, seed {seed}",

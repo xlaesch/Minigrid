@@ -96,6 +96,7 @@ class Step:
 class Maze:
     """A square 2D maze or a cubic 3D maze, with optional constraints.
 
+    ``kind`` names the maze kind (default ``2d`` or ``3d``), such as ``2d-large``.
     ``edges`` and ``layouts`` rebuild a recorded maze instead of generating one.
     """
 
@@ -106,6 +107,7 @@ class Maze:
         constraints: Sequence[Constraint] = (),
         *,
         dims: int = 2,
+        kind: str | None = None,
         edges: Iterable[Edge] | None = None,
         layouts: dict[str, dict] | None = None,
     ):
@@ -119,6 +121,7 @@ class Maze:
         self.size = size
         self.seed = seed
         self.dims = dims
+        self.kind = kind or f"{dims}d"
         self.directions: tuple[Direction, ...] = FLAT if dims == 2 else DIRECTIONS_3D
         self.forward: tuple[Direction, ...] = (
             ("east", "south") if dims == 2 else ("east", "south", "up")
@@ -168,8 +171,8 @@ class Maze:
 
     @property
     def label(self) -> str:
-        """The maze kind, such as ``2d``, ``3d``, or ``2d-doors_keys2``."""
-        parts = [f"{self.dims}d", *(c.spec.replace("=", "") for c in self.constraints)]
+        """The maze kind and constraints, such as ``2d``, ``2d-large-doors_keys2``."""
+        parts = [self.kind, *(c.spec.replace("=", "") for c in self.constraints)]
         return "-".join(parts)
 
     def _closed_floor(self) -> Grid:

@@ -67,6 +67,7 @@ in, and says how to fix it if not. An old `claude` on your `PATH` (for example
 ```console
 python -m minigrid.mazes --client claude --model sonnet                              # plain 2D maze
 python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys      # 2D with a locked door
+python -m minigrid.mazes --client claude --model sonnet --maze 2d-large              # 40×40 2D maze
 python -m minigrid.mazes --client claude --model sonnet --maze 3d                    # Alex's 3D cube
 python -m minigrid.mazes --client claude --model opus --maze 3d --constraint doors_keys=2
 python -m minigrid.mazes --client codex --model gpt-6.2-sol --constraint doors_keys --full
@@ -76,11 +77,11 @@ python -m minigrid.mazes --list-constraints
 | Option | What it chooses |
 |---|---|
 | `--client claude\|codex`, `--model NAME` | The model. `NAME` is whatever the client accepts, such as `sonnet`, `opus`, or a full model ID. |
-| `--maze 2d\|3d` | The maze. `2d` (default) is a square maze. `3d` is a cube of floors with passages up and down. |
+| `--maze 2d\|2d-large\|3d` | The maze. `2d` (default) is a square maze. `2d-large` is the same maze at 32 to 64 cells per side, labelled separately in runs. `3d` is a cube of floors with passages up and down. |
 | `--constraint NAME[=OPTION]` | A constraint to add. Repeat it or separate with commas to combine constraints. |
-| `--size N` | Cells per side. Default 8 for 2D, 5 for 3D. |
+| `--size N` | Cells per side. Default 8 for 2D, 40 for 2D large, 5 for 3D. |
 | `--seed S` | The first seed to try. Default 0. |
-| `--full` | Five seeds at each standard size (2D: 6 to 30; 3D: 5 to 15), stopping after the first size with no solves. |
+| `--full` | Five seeds at each standard size (2D: 6 to 30; 2D large: 32 to 64; 3D: 5 to 15), stopping after the first size with no solves. |
 | `--headless` | No live window. |
 | `--runs DIR`, `--no-runs` | Where episodes are saved (default `runs/`), or don't save them. |
 | `--output FILE`, `--transcript FILE` | Also append each episode's summary, or every event, as JSONL. |
@@ -118,11 +119,13 @@ five seeds at every standard size.
 | 2D, plain | `python -m minigrid.mazes --client claude --model sonnet` | Baseline navigation from local wall distances | 8×8, seed 0, 44 moves | Yes: Sonnet solved it in 48 attempts |
 | 2D, one locked door | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys` | Planning a detour to fetch a key before the door | 8×8, seed 0, 46 moves | Yes: Sonnet solved it in 48 attempts, no door bumps |
 | 2D, several locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2` (up to `=6`) | Ordering several fetches while holding one key at a time | 8×8, seed 0, 54 moves with 2 doors | Not yet |
+| 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Not yet |
+| 2D large, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint doors_keys` (or `=2` and up) | Key detours that are far apart in a big maze | 40×40, seed 0, 634 moves; with 2 doors, 600 moves | Not yet |
 | 3D cube, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 3d` | Keeping track of position across floors | 5×5×5, seed 0, 68 moves | Yes: Sonnet solved it in 69 attempts |
 | 3D cube, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 3d --constraint doors_keys` (or `=2` and up) | Both: floors and key detours | 5×5×5, seed 0, 70 moves; with 2 doors, seed 1 (seed 0 cannot hold them), 90 moves | Not yet |
 
 Standard sizes for `--full`: 2D uses 6, 8, 10, 12, 16, 20, 24, and 30 cells per
-side; 3D uses 5 through 15.
+side; 2D large uses 32, 40, 48, 56, and 64; 3D uses 5 through 15.
 
 ### Constraints
 

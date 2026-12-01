@@ -182,6 +182,7 @@ def play(
                         "size": maze.size,
                         "seed": maze.seed,
                         "dims": maze.dims,
+                        "kind": maze.kind,
                         "maze": maze.label,
                         "constraints": [c.spec for c in maze.constraints],
                         "prompt": prompt,

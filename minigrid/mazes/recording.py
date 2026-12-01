@@ -114,6 +114,8 @@ class MazeRun:
     started_at: str
     outcome: str
     detail: str | None = None
+    kind: str | None = None
+    """The maze kind, such as 2d or 2d-large; None means the default for dims."""
     metrics: dict = field(default_factory=dict)
     moves: list[MazeMove] = field(default_factory=list)
     messages: list[Message] = field(default_factory=list)
@@ -131,6 +133,7 @@ class MazeRun:
                 self.seed,
                 registry.parse(self.constraints),
                 dims=self.dims,
+                kind=self.kind,
                 edges=[tuple(edge) for edge in self.edges],
                 layouts=self.layouts,
             )
@@ -156,7 +159,7 @@ class MazeRun:
             "detail": self.detail,
             "metrics": self.metrics,
             "maze": {
-                "kind": f"{self.dims}d",
+                "kind": self.kind or f"{self.dims}d",
                 "dims": self.dims,
                 "label": self.label,
                 "size": self.size,
@@ -197,6 +200,7 @@ class MazeRun:
             model=data["model"],
             label=maze["label"],
             dims=maze.get("dims", 2),
+            kind=maze.get("kind") or f"{maze.get('dims', 2)}d",
             size=maze["size"],
             seed=maze["seed"],
             constraints=list(maze.get("constraints", [])),
@@ -244,6 +248,7 @@ def snapshot(maze: Maze) -> dict:
     """The parts of a maze a run file stores."""
     return {
         "label": maze.label,
+        "kind": maze.kind,
         "dims": maze.dims,
         "size": maze.size,
         "seed": maze.seed,
@@ -274,6 +279,7 @@ class MazeRecorder:
                 event["seed"],
                 registry.parse(event.get("constraints")),
                 dims=event.get("dims", 2),
+                kind=event.get("kind"),
             )
             self._t0 = self._clock()
             self._events = [{"t": 0.0, **event}]
@@ -392,6 +398,7 @@ def generator_matches(record: MazeRun) -> bool:
             record.seed,
             registry.parse(record.constraints),
             dims=record.dims,
+            kind=record.kind,
         )
     except (ValueError, RuntimeError):
         return False
