@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import csv
+import json
+import os
+import sys
+from itertools import count
+
+import pytest
+
+from minigrid.core.world_object import Door, Key
+from minigrid.mazes import constraints as registry
+from minigrid.mazes.constraints.doors_keys import Inventory
+from minigrid.mazes.maze import DIRECTIONS, Maze, PlacementError
+from minigrid.mazes.recording import MazeRecorder, MazeRun, ReplayError, verify
+
+
+def doors(n=1):
+    return registry.parse(f"doors_keys={n}")
+
+
+def play_events(maze: Maze, directions, recorder, extra_events=()):
+    """Feed a recorder the audit events the runner would send for these moves."""
+    recorder(
+        {
+            "type": "maze.episode_started",
+            "client": "claude",
+            "model": "script",
+            "size": maze.size,
+            "seed": maze.seed,
+            "maze": maze.label,
+            "constraints": [c.spec for c in maze.constraints],
+            "prompt": maze.prompt(),
+        }
+    )
+    for event in extra_events:
+        recorder(event)
+    for direction in directions:
+        if maze.outcome is not None:
+            break
+        moved = maze.move(direction)
+        recorder(
+            {
+                "type": "maze.move",
+                "attempt": maze.attempts,
+                "direction": direction,
+                **maze.observe(),
+                "blocked": not moved,
+                "outcome": maze.outcome,
+                **maze.move_report(),
+            }
+        )
+    return recorder(
+        {
+            "type": "maze.episode_finished",
+            "outcome": maze.outcome or "api_error",
+            "attempts": maze.attempts,
+            "wall_hits": maze.wall_hits,
+            "reversals": maze.reversals,
+            "efficiency": None,
+            "extra": maze.extra_metrics(),
+            "detail": None,
+        }
+    )
+
+
+def recorder_for(tmp_path):
+    ticks = count()
+    return MazeRecorder(tmp_path, clock=lambda: float(next(ticks)))
+
+
+def blocked_first(maze: Maze) -> list[str]:
+    wall = next(d for d in ("north", "west") if maze.opening(maze.start, d) is None)
+    return [wall, *(d for d, _ in maze.optimal_moves)]
+
+
+# ---- the base 2D maze -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("size", "seed"), [(2, 0), (8, 3), (20, 1)])
+def test_plain_maze_is_a_seeded_spanning_tree(size, seed):
+    maze = Maze(size, seed)
+    assert len(maze.open_edges()) == size**2 - 1
+    assert Maze(size, seed).open_edges() == maze.open_edges()
+    route = maze.tree_route()
+    assert len(route) - 1 == maze.shortest_path == len(maze.optimal_moves)
+    assert maze.optimal_route() == route
+    rebuilt = Maze(size, 99, edges=maze.open_edges())
+    assert rebuilt.shortest_path == maze.shortest_path
+
+
+def test_plain_maze_is_the_2d_baseline():
+    maze = Maze(6, 0)
+    assert maze.directions == ("north", "south", "east", "west")
+    assert maze.label == "2d"
+    assert set(maze.observe()) == {"position", "goal", "wall_distances"}
+    assert maze.move_report() == {}
+    assert "Coordinates are [x, y]" in maze.prompt()
+    assert "door" not in maze.prompt()
+    for direction, _ in maze.optimal_moves:
+        assert maze.move(direction)
+    assert maze.outcome == "goal" and maze.attempts == maze.shortest_path
+
+
+def test_constraints_parse_and_reject_mistakes():
+    assert [c.spec for c in registry.parse(["doors_keys=2"])] == ["doors_keys=2"]
+    assert registry.parse("none") == []
+    with pytest.raises(ValueError, match="Unknown constraint 'lava'"):
+        registry.parse("lava")
+    with pytest.raises(ValueError, match="number of doors"):
+        registry.parse("doors_keys=many")
+    with pytest.raises(ValueError, match="1 to 6"):
+        registry.parse("doors_keys=9")
+    with pytest.raises(ValueError, match="used once"):
+        Maze(6, 0, registry.parse("doors_keys,doors_keys=2"))
+
+
+# ---- doors and keys ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("size", "seed", "n"), [(8, 0, 1), (8, 0, 2), (10, 4, 3)])
+def test_doors_block_the_route_and_keys_need_a_detour(size, seed, n):
+    maze = Maze(size, seed, doors(n))
+    plain = Maze(size, seed)
+    rule = maze.constraints[0]
+    route = plain.tree_route()
+    route_edges = {
+        maze.edge(a, next(d for d in DIRECTIONS if maze.neighbor(a, d) == b))
+        for a, b in zip(route, route[1:])
+    }
+    assert len(rule.pairs) == n
+    for pair in rule.pairs:
+        assert pair.door in route_edges
+        assert pair.key not in route
+        assert pair.key in maze.region_before(pair.door)
+        assert isinstance(maze.grid.get(*maze.passage_cell(pair.door)), Door)
+        assert isinstance(maze.grid.get(*maze.cell(pair.key)), Key)
+    assert maze.shortest_path > plain.shortest_path
+    again = Maze(size, seed, doors(n))
+    assert again.constraints[0].pairs == rule.pairs
+
+
+def test_too_few_branches_is_a_placement_error():
+    with pytest.raises(PlacementError, match="too few side branches"):
+        Maze(6, 1, doors(2))
+
+
+def test_door_and_key_rules():
+    maze = Maze(8, 0, doors(1))
+    pair = maze.constraints[0].pairs[0]
+    observation = maze.observe()
+    assert observation["keys"] == {pair.color: list(pair.key)}
+    assert observation["carrying"] is None
+    assert "doors" in maze.prompt() and "one key at a time" in maze.prompt()
+
+    # Walk the plain route: the door stops the model until it has the key.
+    for direction in Maze(8, 0).optimal_moves:
+        if not maze.move(direction[0]):
+            break
+    assert maze.last_blocked_by == "locked door"
+    assert maze.blocked["locked door"] == 1 and maze.wall_hits == 0
+    door_direction = maze.last_direction
+    assert maze.observe()["doors"][door_direction] == {
+        "color": pair.color,
+        "locked": True,
+    }
+
+    solved = Maze(8, 0, doors(1))
+    events = []
+    for direction, _ in solved.optimal_moves:
+        solved.move(direction)
+        events += solved.last_events
+    assert events == [f"picked up {pair.color} key", f"unlocked {pair.color} door"]
+    assert solved.outcome == "goal" and solved.attempts == solved.shortest_path
+    door = solved.grid.get(*solved.passage_cell(pair.door))
+    assert door.is_open and not door.is_locked
+    assert solved.grid.get(*solved.cell(pair.key)) is None
+    assert solved.extra_metrics() == {"door_bumps": 0, "doors_opened": 1, "doors": 1}
+
+
+def test_holding_one_key_swaps_it_for_another():
+    rule = doors(2)[0]
+    maze = Maze(8, 0, [rule])
+    red, blue = sorted(rule.pairs, key=lambda p: p.color != "red")
+    state = Inventory(
+        carrying="blue", floor_keys=(("red", red.key),), opened=frozenset()
+    )
+    step = rule.enter(maze, (0, 0), "east", red.key, state)
+    assert step.state.carrying == "red"
+    assert step.state.floor_keys == (("blue", red.key),)
+    assert step.events == ["dropped blue key", "picked up red key"]
+
+
+# ---- recording, replay, and the shared index -----------------------------------------
+
+
+def test_recorded_door_run_replays_and_is_indexed(tmp_path):
+    maze = Maze(8, 0, doors(2))
+    path = play_events(
+        Maze(8, 0, doors(2)), blocked_first(maze), recorder_for(tmp_path)
+    )
+    assert path.parent.parent.name == "claude-script"
+    assert "-2d-doors_keys2-size8-seed0" in path.parent.name
+    record = MazeRun.load(path)
+    check = verify(record)
+    assert check.maze_outcome == "goal" and check.generator_matches
+    assert record.moves[0].blocked
+    assert record.moves[0].observation["blocked_by"] == "wall"
+    assert record.layouts["doors_keys"]["pairs"][0]["color"] == "red"
+
+    with (tmp_path / "index.csv").open(encoding="utf-8") as stream:
+        (row,) = list(csv.DictReader(stream))
+    assert row["maze"] == "2d-doors_keys2"
+    assert row["constraints"] == "doors_keys=2"
+    assert json.loads(row["constraint_metrics"])["doors_opened"] == 2
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda m: m.observation.update(carrying="purple"), "carrying"),
+        (lambda m: m.observation.update(events=[]), "events"),
+        (lambda m: m.observation.update(position=[5, 5]), "position"),
+    ],
+)
+def test_tampered_door_runs_are_refused(tmp_path, change, message):
+    maze = Maze(8, 0, doors(1))
+    record = MazeRun.load(
+        play_events(Maze(8, 0, doors(1)), blocked_first(maze), recorder_for(tmp_path))
+    )
+    pickup = next(i for i, m in enumerate(record.moves) if m.observation.get("events"))
+    change(record.moves[pickup])
+    with pytest.raises(ReplayError, match=f"Move {pickup + 1} .*{message}"):
+        verify(record)
+
+
+def test_moved_key_in_the_layout_is_refused(tmp_path):
+    maze = Maze(8, 0, doors(1))
+    record = MazeRun.load(
+        play_events(Maze(8, 0, doors(1)), blocked_first(maze), recorder_for(tmp_path))
+    )
+    record.layouts["doors_keys"]["pairs"][0]["key"] = [0, 0]
+    with pytest.raises(ReplayError, match="stored maze is invalid"):
+        verify(record)
+
+
+def test_index_lists_2d_and_3d_runs_together(tmp_path):
+    from tests.test_maze3d_replay import record_episode
+
+    record_episode(tmp_path, size=3, seed=0)
+    solution = [d for d, _ in Maze(6, 0).optimal_moves]
+    play_events(Maze(6, 0), solution, recorder_for(tmp_path))
+    with (tmp_path / "index.csv").open(encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert sorted(row["maze"] for row in rows) == ["2d", "3d"]
+
+
+# ---- rendering ------------------------------------------------------------------
+
+
+def test_render_door_run_as_gif_png_and_compare(tmp_path):
+    from PIL import Image
+
+    from minigrid.mazes import render
+
+    first = play_events(
+        Maze(8, 0, doors(2)),
+        blocked_first(Maze(8, 0, doors(2))),
+        recorder_for(tmp_path),
+    )
+    second = play_events(
+        Maze(8, 2, doors(1)),
+        [d for d, _ in Maze(8, 2, doors(1)).optimal_moves],
+        recorder_for(tmp_path),
+    )
+    moves = len(MazeRun.load(first).moves)
+    assert render.main([str(first.parent), "--format", "gif"]) == 0
+    with Image.open(first.parent / "board.gif") as image:
+        assert image.size == render.BOARD_SIZE
+        assert image.n_frames == moves + 1
+    assert render.main([str(first.parent), "--format", "png", "--captions"]) == 0
+    assert (first.parent / "board-captions.png").exists()
+    assert (
+        render.main(
+            [str(first.parent), "--compare", str(second.parent), "--format", "png"]
+        )
+        == 0
+    )
+    (made,) = (tmp_path / "comparisons").iterdir()
+    with Image.open(made) as image:
+        assert image.size == (2 * render.BOARD_SIZE[0] + 6, render.BOARD_SIZE[1])
+    assert render.main([str(first.parent), "--check"]) == 0
+
+
+# ---- end to end through the real runner and move tool ---------------------------------
+
+SCRIPTED_CLIENT = """
+import asyncio, json, sys
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url, directions = sys.argv[1:]
+print(json.dumps({"type": "system", "subtype": "init", "tools": ["mcp__maze__move"]}), flush=True)
+
+async def main():
+    async with streamable_http_client(url) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            (tool,) = (await session.list_tools()).tools
+            assert tool.inputSchema["properties"]["direction"]["enum"] == [
+                "north", "south", "east", "west"
+            ], tool.inputSchema
+            for direction in json.loads(directions):
+                print(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "mcp__maze__move", "input": {"direction": direction}}
+                ]}}), flush=True)
+                result = await session.call_tool("move", {"direction": direction})
+                observation = json.loads(result.content[0].text)
+            assert observation["outcome"] == "goal", observation
+
+asyncio.run(main())
+print(json.dumps({"type": "result", "is_error": False, "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+def test_runner_plays_a_door_maze_with_four_directions(monkeypatch, tmp_path):
+    pytest.importorskip("mcp")
+    from minigrid.maze3d import runner
+
+    directions = blocked_first(Maze(8, 0, doors(1)))
+    monkeypatch.setattr(
+        runner,
+        "client_command",
+        lambda _client, _model, url, _prompt, _cwd, **_: [
+            sys.executable,
+            "-c",
+            SCRIPTED_CLIENT,
+            url,
+            json.dumps(directions),
+        ],
+    )
+    recorder = MazeRecorder(tmp_path / "runs")
+    result = runner.play(
+        "claude",
+        "script",
+        8,
+        0,
+        str(tmp_path),
+        dict(os.environ),
+        None,
+        recorder,
+        make_maze=lambda s, n: Maze(s, n, doors(1)),
+    )
+    assert result.outcome == "goal", result.detail
+    assert result.maze == "2d-doors_keys"
+    assert result.extra["doors_opened"] == 1
+    path = recorder({"type": "maze.episode_finished", **json.loads(result.to_json())})
+    record = MazeRun.load(path)
+    assert "locked doors" in record.prompt
+    assert [m.direction for m in record.moves] == directions
+    assert verify(record).maze_outcome == "goal"
+
+
+def test_cli_lists_constraints_and_skips_seeds_that_do_not_fit(capsys):
+    from minigrid.mazes.__main__ import fitting_seeds, main
+
+    assert main(["--list-constraints"]) == 0
+    assert "doors_keys" in capsys.readouterr().out
+    seeds = fitting_seeds(6, ["doors_keys=2"], 3)
+    assert 1 not in seeds and len(seeds) == 3
+    for seed in seeds:
+        Maze(6, seed, doors(2))
+    with pytest.raises(SystemExit):
+        main(["--client", "claude", "--model", "x", "--constraint", "3d"])

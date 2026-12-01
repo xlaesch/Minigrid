@@ -37,6 +37,56 @@ natural-looking instructions (e.g. “put the red ball next to the box on your l
 # Training an Agent
 The [rl-starter-files](https://github.com/lcswillems/torch-rl) is a repository with examples on how to train `Minigrid` environments with RL algorithms. This code has been tested and is known to work with this environment. The default hyper-parameters are also known to converge.
 
+# Constraint mazes
+
+The default benchmark is a plain 2D maze. Each constraint you choose is layered
+on top of it, so you can test one rule at a time or combine them. The maze is a
+MiniGrid `Grid`, and constraints use MiniGrid's own objects, such as `Door` and
+`Key`. The model moves with one tool that takes `north`, `south`, `east`, or
+`west`.
+
+```console
+python -m minigrid.mazes --list-constraints
+python -m minigrid.mazes --client claude --model sonnet                         # baseline
+python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys
+python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2 --full
+```
+
+| Constraint | What it does |
+|---|---|
+| `doors_keys[=N]` | N locked doors (default 1, at most 6) on the only route to the goal. Each key starts in a side branch before its door, so every door costs a detour. The model is told where the keys are and sees a door when it is next to it. Walking onto a key picks it up. The model holds one key at a time; picking up another swaps them. Walking into the door with its key unlocks it and uses up the key. |
+| `3d` | Coming next: Alex's cube maze as a constraint. For now, run it with `python -m minigrid.maze3d`. |
+
+`--size N` sets the cells per side (default 8), and `--seed S` sets the first
+seed to try. A constraint like `doors_keys` needs enough side branches, so a
+seed that cannot hold it is skipped and the next one is used. The seed is
+always recorded. `--full` runs five fitting seeds per size from 6 to 30, stopping
+after the first size with no solves. The other options (`--headless`,
+`--native-cli`, `--show-reasoning`, `--output`, `--runs`, `--no-runs`) work as
+they do for the 3D benchmark below.
+
+The optimal path follows the same rules as the model. The solver searches over
+the position plus each constraint's state, such as which key is held and which
+doors are open, using the same step function as real moves. Efficiency is
+therefore measured against a path that fetches the keys.
+
+Runs are saved and rendered the same way as 3D runs (see
+[Replaying runs as video](#replaying-runs-as-video)). They share `runs/` and
+`index.csv`, which has `maze`, `constraints`, and `constraint_metrics` columns
+(for example, door bumps and doors opened). A 2D run renders as a board, with
+each constraint drawing its own objects and lines in the stats panel:
+
+```console
+python -m minigrid.mazes.render runs/claude-sonnet/20261201-215829-2d-doors_keys2-size10-seed0 --captions
+```
+
+To add a constraint, write a `Constraint` subclass in
+`minigrid/mazes/constraints/` and add it to `REGISTRY` there. A constraint
+places its objects, keeps a hashable state, decides each move (`enter`), adds
+observation fields and prompt text, reports metrics, and draws itself. The
+solver, runner, recording, replay check, and renderer need no changes.
+`doors_keys.py` is the worked example.
+
 # 3D maze benchmark
 
 The benchmark uses local MiniGrid grids and walls to build cubic mazes. The
@@ -143,10 +193,10 @@ Render a run afterwards without calling the model again. Give it the episode
 folder (or its `run.json`):
 
 ```console
-python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0
-python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0 --style floors --captions
-python -m minigrid.maze3d.render runs/claude-sonnet/A --compare runs/claude-opus/B
-python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0 --check
+python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0
+python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0 --style floors --captions
+python -m minigrid.mazes.render runs/claude-sonnet/A --compare runs/claude-opus/B
+python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0 --check
 ```
 
 Without `--out`, a render is saved in the episode folder and named after its

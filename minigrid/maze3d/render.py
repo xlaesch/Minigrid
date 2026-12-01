@@ -25,7 +25,6 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
-from minigrid.maze3d.environment import Maze3D  # noqa: E402
 from minigrid.maze3d.floors import FloorMapScene, ReplayFrame  # noqa: E402
 from minigrid.maze3d.recording import (  # noqa: E402
     COMPARISONS,
@@ -159,7 +158,11 @@ def _wrap(font: pygame.font.Font, text: str, width: int, lines: int) -> list[str
 
 
 class Player:
-    """Draws one recorded run, advancing its replay as the video plays."""
+    """Draws one recorded run, advancing its replay as the video plays.
+
+    Subclasses for other maze kinds override ``_start_replay``, ``_make_scene``,
+    and ``_draw_scene``; captions, caching, and timing are shared.
+    """
 
     def __init__(
         self, record: RunRecord, style: Style, size: tuple[int, int], captions: bool
@@ -173,23 +176,38 @@ class Player:
         scene_surface = self.canvas.subsurface((0, 0, width, height))
         client = CLIENT_LABELS.get(record.client, record.client)
         self.title = f"{record.model}  ·  {client}"
-        self._replay: Iterator[Maze3D] = replay(record)
+        self._replay: Iterator = self._start_replay()
         self.maze = next(self._replay)
         self.frame = ReplayFrame(
             self.maze, 0, len(record.moves), trail=[self.maze.position]
         )
-        if style == "live":
-            self._scene: MazeScene | FloorMapScene = MazeScene(scene_surface)
-            # The first show binds the scene to this maze; later moves add to it.
-            self._scene.show(self.maze, self.title, "")
-        else:
-            self._scene = FloorMapScene(
-                scene_surface, self.title, shortest_route(self.maze)
-            )
+        self._scene = self._make_scene(style, scene_surface)
         self._font = pygame.font.Font(None, 25)
         self._small = pygame.font.Font(None, 19)
         self._drawn: tuple[int, int | None] | None = None
         self._pixels: np.ndarray | None = None
+
+    def _start_replay(self) -> Iterator:
+        return replay(self.record)
+
+    def _make_scene(self, style: str, surface: pygame.Surface):
+        if style == "live":
+            scene = MazeScene(surface)
+            # The first show binds the scene to this maze; later moves add to it.
+            scene.show(self.maze, self.title, "")
+            return scene
+        return FloorMapScene(surface, self.title, shortest_route(self.maze))
+
+    def _draw_scene(self, beat: Beat) -> None:
+        if isinstance(self._scene, MazeScene):
+            self._scene.mark_visited(self.frame.trail)
+            if self.frame.outcome is not None:
+                status = self.frame.outcome.replace("_", " ").capitalize()
+            else:
+                status = f"Replay  ·  move {beat.k} of {self.frame.n}"
+            self._scene.show(self.maze, self.title, status)
+        else:
+            self._scene.show(self.frame)
 
     def _advance(self, k: int) -> None:
         if k < self.frame.k:
@@ -211,15 +229,7 @@ class Player:
         if key == self._drawn and self._pixels is not None:
             return self._pixels
         self._advance(beat.k)
-        if isinstance(self._scene, MazeScene):
-            self._scene.mark_visited(self.frame.trail)
-            if self.frame.outcome is not None:
-                status = self.frame.outcome.replace("_", " ").capitalize()
-            else:
-                status = f"Replay  ·  move {beat.k} of {self.frame.n}"
-            self._scene.show(self.maze, self.title, status)
-        else:
-            self._scene.show(self.frame)
+        self._draw_scene(beat)
         if self.captions:
             self._draw_caption(beat.caption)
         self._drawn = key
@@ -371,7 +381,7 @@ def _size(text: str) -> tuple[int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m minigrid.maze3d.render",
+        prog="python -m minigrid.mazes.render",
         description="Replay saved maze runs as video after checking them.",
     )
     parser.add_argument(
@@ -397,7 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         "--style",
         choices=["live", "floors"],
         default="live",
-        help="live: the spectator window's view; floors: every level side by side",
+        help="3D runs only. live: the spectator window's view; floors: every "
+        "level side by side. 2D runs always use the board",
     )
     parser.add_argument(
         "--timing",
@@ -430,17 +441,27 @@ def main(argv: list[str] | None = None) -> int:
     paths = [resolve_run(args.run)]
     if args.compare is not None:
         paths.append(resolve_run(args.compare))
+    from minigrid.mazes import recording as maze_recording
+    from minigrid.mazes.catalog import MAZES_FORMAT, run_format
+    from minigrid.mazes.render import BOARD_SIZE, BoardPlayer
+
     for path in paths:
         try:
-            record = RunRecord.load(path)
-            check = verify(record)
+            if run_format(path) == MAZES_FORMAT:
+                record = maze_recording.MazeRun.load(path)
+                check = maze_recording.verify(record)
+                kind = record.label
+            else:
+                record = RunRecord.load(path)
+                check = verify(record)
+                kind = "3d"
         except (OSError, ReplayError) as error:
             print(f"Refusing to render {path}: {error}", file=sys.stderr)
             return 1
         print(
             f"{path}: {check.moves} moves match the maze "
-            f"({record.client}/{record.model}, size {record.size}, seed {record.seed}, "
-            f"outcome {record.outcome})",
+            f"({record.client}/{record.model}, {kind}, size {record.size}, "
+            f"seed {record.seed}, outcome {record.outcome})",
             file=sys.stderr,
         )
         if not check.generator_matches:
@@ -452,16 +473,17 @@ def main(argv: list[str] | None = None) -> int:
         records.append(record)
     if args.check:
         return 0
-    if args.out is None:
-        args.out = default_output(
-            paths, args.style, args.timing, args.captions, args.format
-        )
 
-    size = args.size or DEFAULT_SIZES[args.style]
+    boards = [isinstance(r, maze_recording.MazeRun) for r in records]
+    size = args.size or (BOARD_SIZE if any(boards) else DEFAULT_SIZES[args.style])
+    style = "board" if all(boards) else args.style
+    if args.out is None:
+        args.out = default_output(paths, style, args.timing, args.captions, args.format)
     pygame.font.init()
     try:
         players = [
-            Player(record, args.style, size, args.captions) for record in records
+            (BoardPlayer if board else Player)(record, args.style, size, args.captions)
+            for record, board in zip(records, boards)
         ]
         timelines = [
             build_timeline(

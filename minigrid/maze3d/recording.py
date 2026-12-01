@@ -199,24 +199,6 @@ RUN_FILE = "run.json"
 EVENTS_FILE = "events.jsonl"
 INDEX_FILE = "index.csv"
 COMPARISONS = "comparisons"
-INDEX_COLUMNS = (
-    "started_at",
-    "client",
-    "model",
-    "size",
-    "seed",
-    "outcome",
-    "attempts",
-    "shortest_path",
-    "wall_hits",
-    "reversals",
-    "efficiency",
-    "duration_s",
-    "input_tokens",
-    "cached_input_tokens",
-    "output_tokens",
-    "folder",
-)
 
 
 def model_folder(client: str, model: str) -> str:
@@ -259,49 +241,10 @@ def resolve_run(path: Path) -> Path:
 
 
 def write_index(root: Path) -> Path:
-    """Rebuild ``index.csv`` from every run file under ``root``."""
-    import csv
+    """Rebuild ``index.csv``, which lists runs of every maze kind."""
+    from minigrid.mazes.catalog import write_index as write_shared_index
 
-    root = Path(root)
-    rows = []
-    for run_file in find_runs(root):
-        try:
-            record = RunRecord.load(run_file)
-        except ReplayError:
-            continue
-        metrics = record.metrics
-        rows.append(
-            {
-                "started_at": record.started_at,
-                "client": record.client,
-                "model": record.model,
-                "size": record.size,
-                "seed": record.seed,
-                "outcome": record.outcome,
-                "attempts": metrics.get("attempts", len(record.moves)),
-                "shortest_path": record.shortest_path,
-                "wall_hits": metrics.get("wall_hits"),
-                "reversals": metrics.get("reversals"),
-                "efficiency": (
-                    round(metrics["efficiency"], 4)
-                    if metrics.get("efficiency") is not None
-                    else None
-                ),
-                "duration_s": round(record.duration, 1),
-                "input_tokens": metrics.get("input_tokens"),
-                "cached_input_tokens": metrics.get("cached_input_tokens"),
-                "output_tokens": metrics.get("output_tokens"),
-                "folder": run_file.parent.relative_to(root).as_posix(),
-            }
-        )
-    rows.sort(key=lambda row: row["started_at"])
-    index = root / INDEX_FILE
-    root.mkdir(parents=True, exist_ok=True)
-    with index.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=INDEX_COLUMNS)
-        writer.writeheader()
-        writer.writerows(rows)
-    return index
+    return write_shared_index(root)
 
 
 class RunRecorder:

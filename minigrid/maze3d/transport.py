@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from queue import Queue
 from threading import Thread
 from time import monotonic, sleep
-from typing import Iterator
+from typing import Iterator, Literal, Sequence
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 
-from minigrid.maze3d.environment import Direction
+from minigrid.maze3d.environment import DIRECTIONS, Direction
 
 
 @dataclass
@@ -37,7 +37,11 @@ Events = Queue[MoveRequest | ClientExit | dict]
 
 
 @contextmanager
-def maze_server(events: Events) -> Iterator[str]:
+def maze_server(
+    events: Events, directions: Sequence[str] | None = None
+) -> Iterator[str]:
+    """Serve the move tool. ``directions`` limits it, for example to the four
+    flat directions of a 2D maze; the default is the six 3D directions."""
     path = f"/{secrets.token_urlsafe(24)}/mcp"
     mcp = FastMCP(
         "maze",
@@ -47,13 +51,17 @@ def maze_server(events: Events) -> Iterator[str]:
         streamable_http_path=path,
     )
 
-    @mcp.tool(structured_output=False)
     async def move(direction: Direction) -> str:
         """Attempt one step in the given direction and observe the result."""
         result: Future[dict] = Future()
         events.put(MoveRequest(direction, result))
         observation = await asyncio.wrap_future(result)
         return json.dumps(observation, separators=(",", ":"))
+
+    allowed = tuple(directions or DIRECTIONS)
+    # The tool schema lists exactly the directions this maze accepts.
+    move.__annotations__ = {"direction": Literal[allowed], "return": str}
+    mcp.tool(structured_output=False)(move)
 
     app = mcp.streamable_http_app()
 
