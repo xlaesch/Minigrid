@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from typing import Iterable
 
 import pygame
 
@@ -21,48 +22,29 @@ START = (188, 172, 255)
 Point = tuple[int, int]
 
 
-class MazeViewer:
-    """Show the active floor and its place in the cube as the agent moves."""
+class MazeScene:
+    """Draw the active floor and its place in the cube onto any surface.
 
-    def __init__(self) -> None:
-        pygame.display.init()
+    The live window and the off-screen replay renderer share this drawing.
+    """
+
+    def __init__(self, surface: pygame.Surface) -> None:
         pygame.font.init()
-        try:
-            self._screen = pygame.display.set_mode((1120, 760), pygame.RESIZABLE)
-        except pygame.error:
-            self.close()
-            raise
-        pygame.display.set_caption("MiniGrid · Live 3D Maze")
+        self._screen = surface
         self._title = pygame.font.Font(None, 38)
         self._heading = pygame.font.Font(None, 29)
         self._text = pygame.font.Font(None, 23)
         self._small = pygame.font.Font(None, 19)
-        self._clock = pygame.time.Clock()
         self._frame: tuple[Maze3D, str, str] | None = None
         self._visited: set[Position] = set()
-        self.closed = False
 
-    def __enter__(self) -> MazeViewer:
-        return self
+    @property
+    def surface(self) -> pygame.Surface:
+        return self._screen
 
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
-
-    def close(self) -> None:
-        pygame.display.quit()
-        pygame.font.quit()
-
-    def tick(self) -> bool:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT or (
-                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-            ):
-                self.closed = True
-            elif event.type == pygame.VIDEORESIZE and self._frame is not None:
-                self._screen = pygame.display.get_surface() or self._screen
-                self.show(*self._frame)
-        self._clock.tick(60)
-        return not self.closed
+    def mark_visited(self, positions: Iterable[Position]) -> None:
+        """Shade cells the agent passed between two calls to show."""
+        self._visited.update(positions)
 
     def show(self, maze: Maze3D, model: str, status: str) -> None:
         if self._frame is None or self._frame[0] is not maze:
@@ -107,9 +89,6 @@ class MazeViewer:
         }
         status_color = GOAL if status == "Goal" else TEXT
         self._label(status_labels.get(status, status), (22, height - 29), status_color)
-        dismiss = self._small.render("Esc to close", True, MUTED)
-        self._screen.blit(dismiss, (width - dismiss.get_width() - 22, height - 26))
-        pygame.display.flip()
 
     def _label(self, text: str, position: Point, color=TEXT, *, font=None) -> None:
         self._screen.blit((font or self._text).render(text, True, color), position)
@@ -291,3 +270,49 @@ class MazeViewer:
         pygame.draw.circle(
             self._screen, AGENT, project(*maze.position), max(4, round(scale * 0.32))
         )
+
+
+class MazeViewer(MazeScene):
+    """Show the active floor and its place in the cube as the agent moves."""
+
+    def __init__(self) -> None:
+        pygame.display.init()
+        pygame.font.init()
+        try:
+            screen = pygame.display.set_mode((1120, 760), pygame.RESIZABLE)
+        except pygame.error:
+            self.close()
+            raise
+        pygame.display.set_caption("MiniGrid · Live 3D Maze")
+        super().__init__(screen)
+        self._clock = pygame.time.Clock()
+        self.closed = False
+
+    def __enter__(self) -> MazeViewer:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        pygame.display.quit()
+        pygame.font.quit()
+
+    def tick(self) -> bool:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (
+                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+            ):
+                self.closed = True
+            elif event.type == pygame.VIDEORESIZE and self._frame is not None:
+                self._screen = pygame.display.get_surface() or self._screen
+                self.show(*self._frame)
+        self._clock.tick(60)
+        return not self.closed
+
+    def show(self, maze: Maze3D, model: str, status: str) -> None:
+        super().show(maze, model, status)
+        width, height = self._screen.get_size()
+        dismiss = self._small.render("Esc to close", True, MUTED)
+        self._screen.blit(dismiss, (width - dismiss.get_width() - 22, height - 26))
+        pygame.display.flip()

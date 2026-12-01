@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter, deque
-from typing import Literal, TypedDict, get_args
+from typing import Iterable, Literal, TypedDict, get_args
 
 from minigrid.core.grid import Grid
 from minigrid.core.world_object import Goal, Wall
@@ -28,10 +28,19 @@ class Observation(TypedDict):
     wall_distances: dict[Direction, int]
 
 
-class Maze3D:
-    """One episode in a cubic DFS maze backed by MiniGrid floors."""
+Edge = tuple[int, int, int, Direction]
+"""An open passage from (x, y, z) going east, south, or up."""
 
-    def __init__(self, size: int, seed: int):
+FORWARD: tuple[Direction, ...] = ("east", "south", "up")
+
+
+class Maze3D:
+    """One episode in a cubic DFS maze backed by MiniGrid floors.
+
+    Pass ``edges`` to rebuild a recorded layout instead of carving from ``seed``.
+    """
+
+    def __init__(self, size: int, seed: int, edges: Iterable[Edge] | None = None):
         if size < 2:
             raise ValueError("A cube must have at least two cells per side")
         self.size = size
@@ -49,7 +58,12 @@ class Maze3D:
         self._visits: Counter[Position] = Counter({self.position: 1})
         self._vertical: set[Position] = set()
         self._floors = [self._closed_floor() for _ in range(size)]
-        self._carve(random.Random(seed))
+        if edges is None:
+            self._carve(random.Random(seed))
+        else:
+            self._open(edges)
+        gx, gy, gz = self.goal
+        self._floors[gz].set(2 * gx + 1, 2 * gy + 1, Goal())
         self.shortest_path = self._distance_to_goal()
 
     def _closed_floor(self) -> Grid:
@@ -93,8 +107,28 @@ class Maze3D:
             visited.add((nx, ny, nz))
             stack.append((nx, ny, nz))
 
-        gx, gy, gz = self.goal
-        self._floors[gz].set(2 * gx + 1, 2 * gy + 1, Goal())
+    def _open(self, edges: Iterable[Edge]) -> None:
+        for x, y, z, direction in edges:
+            if direction not in FORWARD:
+                raise ValueError(f"Edges must go {', '.join(FORWARD)}: {direction!r}")
+            nx, ny, nz = self._neighbor((x, y, z), direction)
+            if not all(0 <= c < self.size for c in (x, y, z, nx, ny, nz)):
+                raise ValueError(f"Edge {(x, y, z, direction)} leaves the cube")
+            if direction == "up":
+                self._vertical.add((x, y, z))
+            else:
+                self._floors[z].set(x + nx + 1, y + ny + 1, None)
+
+    def open_edges(self) -> list[Edge]:
+        """Every open passage once, in a stable order."""
+        return [
+            (x, y, z, direction)
+            for z in range(self.size)
+            for y in range(self.size)
+            for x in range(self.size)
+            for direction in FORWARD
+            if self.passage((x, y, z), direction) is not None
+        ]
 
     def passage(self, position: Position, direction: Direction) -> Position | None:
         """Return the destination of an open edge, including floor changes."""

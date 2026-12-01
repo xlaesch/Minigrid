@@ -18,6 +18,7 @@ from minigrid.maze3d.clients import (
     subscription_environment,
     verify_codex_tools,
 )
+from minigrid.maze3d.recording import RunRecorder
 
 try:
     from minigrid.maze3d.runner import Episode, evaluate, play
@@ -67,6 +68,13 @@ def main() -> int:
     parser.add_argument(
         "--output", type=Path, help="Append episode JSONL to this file (default stdout)"
     )
+    parser.add_argument(
+        "--runs",
+        type=Path,
+        default=Path("runs"),
+        help="Folder for replayable episodes and index.csv (default runs/)",
+    )
+    parser.add_argument("--no-runs", action="store_true", help="Do not save run files")
     args = parser.parse_args()
     if args.show_reasoning and args.client != "codex":
         parser.error("--show-reasoning is supported for Codex")
@@ -87,6 +95,8 @@ def main() -> int:
                 else None
             )
 
+            recorder = None if args.no_runs else RunRecorder(args.runs)
+
             def audit(event: dict) -> None:
                 if transcript is not None:
                     print(
@@ -95,6 +105,8 @@ def main() -> int:
                         flush=True,
                     )
                 print_audit(args.client, event, raw=args.raw_events)
+                if recorder is not None and (saved := recorder(event)) is not None:
+                    print(f"Run saved to {saved}", file=sys.stderr, flush=True)
 
             if args.client == "codex":
                 configure_codex_model(

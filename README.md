@@ -45,7 +45,8 @@ local MCP tool. The spectator window follows the model with a top-down floor
 map and a labeled 3D cutaway. It marks visited cells, the start, the goal, and
 passages up and down.
 
-Install the benchmark extra, then use the CLI for your subscription.
+Install the benchmark extra, then use the CLI for your subscription. The extra
+also installs `imageio[ffmpeg]` for rendering runs as video.
 
 ```console
 python -m pip install -e '.[maze3d]'
@@ -64,6 +65,13 @@ working directory, disables built-in execution tools, and exposes a
 loopback-only maze server. For Codex it switches the selected model to direct
 tool calling in a temporary catalog and checks the advertised tools before
 starting an episode. Use Codex CLI 0.172.0 and Claude Code 2.1.332 or later.
+Check with `claude --version`. An older global install (for example 1.x) fails
+on the login check, so update it with `npm i -g @anthropic-ai/claude-code`.
+
+On Windows, `--headless` runs work with Claude Code. Set
+`PYTHONIOENCODING=utf-8` when redirecting the terminal output to a file, so the
+arrows and dots in the audit lines are saved correctly. `--native-cli` is
+Linux-only.
 
 The terminal you launch from shows the client’s tool inventory and tool calls
 alongside the maze's move receipts. Add `--raw-events` for the original client
@@ -104,6 +112,82 @@ time, or uses three move attempts per cell. Efficiency is shortest-path length
 divided by attempts on successful runs. The results characterize the models
 with their respective CLI harnesses on this 3D task. The benchmark is inspired
 by [MazeEval](https://arxiv.org/html/2507.20395v1).
+
+## Replaying runs as video
+
+Every episode is also saved in its own folder under `runs/` (change it with
+`--runs DIR`, or turn it off with `--no-runs`):
+
+```
+runs/
+  index.csv                         one row per run, rebuilt after every save
+  claude-sonnet/                    <client>-<model>
+    20261201-193622-size5-seed0/    <UTC start time>-size<N>-seed<S>
+      run.json                      the replayable record
+      events.jsonl                  every client and maze event of the episode
+      floors-captions.mp4           renders land here by default
+  comparisons/                      side-by-side renders
+```
+
+The contents of `runs/` are git-ignored, so results and videos stay on your
+machine. Only the empty folder is tracked. Share a run by sending its episode
+folder; anyone can render it again from `run.json` alone.
+
+`run.json` holds the maze's size, seed, and a copy of every open passage. It
+also has the prompt, each move attempt with its direction, resulting position,
+wall hit, and timestamp, the model's messages, and the final result. `index.csv`
+lists outcome, attempts, shortest path, wall hits, reversals, efficiency,
+duration, and tokens for every run, ready for a spreadsheet.
+
+Render a run afterwards without calling the model again. Give it the episode
+folder (or its `run.json`):
+
+```console
+python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0
+python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0 --style floors --captions
+python -m minigrid.maze3d.render runs/claude-sonnet/A --compare runs/claude-opus/B
+python -m minigrid.maze3d.render runs/claude-sonnet/20261201-193622-size5-seed0 --check
+```
+
+Without `--out`, a render is saved in the episode folder and named after its
+settings, such as `floors-captions.mp4` or `live-real.mp4`. A comparison goes to
+`runs/comparisons/`. Use `--format gif` or `--format png` for other file types.
+
+To look after the folder:
+
+```console
+python -m minigrid.maze3d.runs list       # table of every run
+python -m minigrid.maze3d.runs index      # rebuild index.csv
+python -m minigrid.maze3d.runs organize   # move old flat run files into folders
+```
+
+Before drawing, the renderer rebuilds the maze from the stored passages and
+replays every move through `Maze3D.move`. If any position, wall hit, or outcome
+differs from the file, it refuses to render. If a later change to the generator
+means the seed no longer produces the recorded maze, it warns and renders from
+the stored passages.
+
+- `--style live` (default) is the spectator window's view, drawn off-screen.
+  `--style floors` shows every level at once, with the shortest path shaded, the
+  model's trail, a red mark on each wall it hit, and a running stats panel.
+- `--timing fixed` (default) gives each move `--step-seconds` (0.3). `--timing real`
+  follows the recorded pace and shortens pauses to at most `--max-pause` (2 s).
+  `--speed` scales either one.
+- `--captions` shows the model's messages and reasoning summaries under the maze.
+  Fixed timing holds each one long enough to read. Runs made with Codex
+  `--native-cli` record no messages, so they have no captions.
+- `--compare` plays a second run beside the first, for example two models on the
+  same seed.
+- The output can be `.mp4`, `.gif`, or `.png` (the final frame). `--size WxH` sets
+  each run's view. A 70-move run renders to MP4 in about 6 seconds. MP4 is the
+  better choice for long runs, because GIFs get large.
+
+The benchmark's tests, including recording, replay checks, and rendering, run
+without a model subscription:
+
+```console
+python -m pytest tests/test_maze3d.py tests/test_maze3d_runner.py tests/test_maze3d_replay.py
+```
 
 # Citation
 
