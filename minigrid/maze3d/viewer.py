@@ -6,19 +6,21 @@ from typing import Iterable
 import pygame
 
 from minigrid.maze3d.environment import DIRECTIONS, Maze3D, Position
+from minigrid.mazes.palette import (  # noqa: E402
+    AGENT,
+    BACKGROUND,
+    DIM_FLOOR,
+    FLOOR,
+    GOAL,
+    LIFT,
+    MUTED,
+    PANEL,
+    START,
+    TEXT,
+    TRAIL,
+    WALL_HIT,
+)
 
-BACKGROUND = (15, 21, 30)
-PANEL = (22, 32, 45)
-TEXT = (238, 243, 249)
-MUTED = (170, 189, 209)
-AGENT = (104, 225, 255)
-GOAL = (164, 238, 127)
-LIFT = (255, 200, 106)
-WALL_HIT = (255, 149, 126)
-FLOOR = (61, 86, 109)
-DIM_FLOOR = (41, 56, 73)
-TRAIL = (61, 114, 136)
-START = (188, 172, 255)
 Point = tuple[int, int]
 
 

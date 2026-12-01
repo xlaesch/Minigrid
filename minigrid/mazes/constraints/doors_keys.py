@@ -23,7 +23,6 @@ import pygame
 from minigrid.core.world_object import Door, Key
 from minigrid.mazes.constraints.base import Color, Constraint, Entry
 from minigrid.mazes.maze import (
-    DIRECTIONS,
     Direction,
     Edge,
     Maze,
@@ -103,7 +102,12 @@ class DoorsKeys(Constraint):
     def place(self, maze: Maze, rng: random.Random) -> None:
         route = maze.tree_route()
         on_route = set(route)
-        candidates = list(range(1, len(route) - 1))
+        # Doors sit on one floor, so a step between floors cannot hold one.
+        candidates = [
+            index
+            for index in range(1, len(route) - 1)
+            if maze.level(route[index]) == maze.level(route[index + 1])
+        ]
         for _ in range(200):
             if len(candidates) < self.count:
                 break
@@ -112,7 +116,7 @@ class DoorsKeys(Constraint):
             pairs = []
             for color, index in zip(COLORS, chosen):
                 a, b = route[index], route[index + 1]
-                direction = next(d for d in DIRECTIONS if maze.neighbor(a, d) == b)
+                direction = next(d for d in maze.directions if maze.neighbor(a, d) == b)
                 door = maze.edge(a, direction)
                 # Off the route, so every key costs a detour.
                 spots = sorted(maze.region_before(door) - used - on_route)
@@ -126,7 +130,7 @@ class DoorsKeys(Constraint):
                 return
         raise PlacementError(
             f"Seed {maze.seed} has too few side branches for {self.count} doors "
-            f"in a {maze.size}x{maze.size} maze"
+            f"in this {maze.size}-cell {maze.dims}D maze"
         )
 
     def dump(self) -> dict:
@@ -153,16 +157,16 @@ class DoorsKeys(Constraint):
             raise ValueError("Each door needs its own color and key cell")
         self._door_at = {}
         for pair in self.pairs:
-            x, y, direction = pair.door
-            if maze.opening((x, y), direction) is None:
+            *position, direction = pair.door
+            if not maze.is_flat(pair.door) or (
+                maze.opening(tuple(position), direction) is None
+            ):
                 raise ValueError(f"No passage for the {pair.color} door at {pair.door}")
             if not maze.in_bounds(pair.key) or pair.key in (maze.start, maze.goal):
                 raise ValueError(f"The {pair.color} key cannot start at {pair.key}")
             self._door_at[pair.door] = pair.color
-            maze.grid.set(
-                *maze.passage_cell(pair.door), Door(pair.color, is_locked=True)
-            )
-            maze.grid.set(*maze.cell(pair.key), Key(pair.color))
+            maze.put(maze.passage_cell(pair.door), Door(pair.color, is_locked=True))
+            maze.put(maze.cell(pair.key), Key(pair.color))
 
     # ---- rules ----------------------------------------------------------------
 
@@ -197,20 +201,20 @@ class DoorsKeys(Constraint):
         holder = _Holder(Key(before.carrying) if before.carrying else None)
         for color in sorted(after.opened - before.opened):
             edge = next(e for e, c in self._door_at.items() if c == color)
-            x, y = maze.passage_cell(edge)
-            door = maze.grid.get(x, y)
-            if not (isinstance(door, Door) and door.toggle(holder, (x, y))):
+            where = maze.passage_cell(edge)
+            door = maze.get(where)
+            if not (isinstance(door, Door) and door.toggle(holder, where[1:])):
                 raise RuntimeError(f"The {color} door did not open for its key")
         for _, position in before.floor_keys:
-            maze.grid.set(*maze.cell(position), None)
+            maze.put(maze.cell(position), None)
         for color, position in after.floor_keys:
-            maze.grid.set(*maze.cell(position), Key(color))
+            maze.put(maze.cell(position), Key(color))
 
     # ---- the model's view -----------------------------------------------------
 
     def observe(self, maze: Maze, state: Inventory) -> dict:
         doors = {}
-        for direction in DIRECTIONS:
+        for direction in maze.directions:
             if maze.opening(maze.position, direction) is None:
                 continue
             color = self.door_color(maze, maze.position, direction)
@@ -238,7 +242,7 @@ class DoorsKeys(Constraint):
     def draw(self, scene, maze: Maze, state: Inventory) -> None:
         cell = scene.cell_px
         for pair in self.pairs:
-            x, y, direction = pair.door
+            direction = pair.door[-1]
             cx, cy = scene.edge_center(pair.door)
             color = DISPLAY.get(pair.color, (200, 200, 200))
             long, short = max(4, round(cell * 0.62)), max(3, round(cell * 0.2))

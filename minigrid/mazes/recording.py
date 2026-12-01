@@ -1,4 +1,6 @@
-"""Save each constraint-maze episode as a replayable run, and check it.
+"""Save each episode as a replayable run, and check it before it is replayed.
+
+One format covers every maze kind: 2D or 3D, with any constraints.
 
 Each move stores the full observation the model received, including every
 constraint's fields. ``replay`` rebuilds the maze from the stored passages and
@@ -14,9 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
-from typing import Callable, Iterator
+from typing import Callable, Iterator, Literal
 
-from minigrid.maze3d.recording import Message, ReplayError, message_texts
 from minigrid.mazes import constraints as registry
 from minigrid.mazes.catalog import (
     EVENTS_FILE,
@@ -26,10 +27,47 @@ from minigrid.mazes.catalog import (
     stamp,
     write_index,
 )
-from minigrid.mazes.maze import DIRECTIONS, Maze
+from minigrid.mazes.maze import Maze
 
-VERSION = 1
+VERSION = 2
+"""Version 1 files are 2D runs from before 3D joined the format; they still load."""
 MAZE_OUTCOMES = frozenset({"goal", "visit_limit", "move_limit"})
+MessageKind = Literal["text", "reasoning"]
+
+
+class ReplayError(ValueError):
+    """The run file does not describe what the maze code would do."""
+
+
+@dataclass
+class Message:
+    t: float
+    """Seconds since the prompt was sent."""
+    after_attempt: int
+    """How many move attempts had happened when the message arrived."""
+    kind: MessageKind
+    text: str
+
+
+def message_texts(event: dict) -> list[tuple[MessageKind, str]]:
+    """The model-visible text in one Codex or Claude Code event."""
+    kind = event.get("type")
+    if kind == "item.completed":
+        item = event.get("item") or {}
+        text = item.get("text")
+        if text and item.get("type") == "agent_message":
+            return [("text", text)]
+        if text and item.get("type") == "reasoning":
+            return [("reasoning", text)]
+    elif kind == "assistant":
+        found: list[tuple[MessageKind, str]] = []
+        for item in (event.get("message") or {}).get("content", []):
+            if item.get("type") == "text" and item.get("text", "").strip():
+                found.append(("text", item["text"]))
+            elif item.get("type") == "thinking" and item.get("thinking", "").strip():
+                found.append(("reasoning", item["thinking"]))
+        return found
+    return []
 
 
 def _plain(value):
@@ -63,6 +101,7 @@ class MazeRun:
     client: str
     model: str
     label: str
+    dims: int
     size: int
     seed: int
     constraints: list[str]
@@ -91,6 +130,7 @@ class MazeRun:
                 self.size,
                 self.seed,
                 registry.parse(self.constraints),
+                dims=self.dims,
                 edges=[tuple(edge) for edge in self.edges],
                 layouts=self.layouts,
             )
@@ -116,12 +156,13 @@ class MazeRun:
             "detail": self.detail,
             "metrics": self.metrics,
             "maze": {
-                "kind": "2d",
+                "kind": f"{self.dims}d",
+                "dims": self.dims,
                 "label": self.label,
                 "size": self.size,
                 "seed": self.seed,
                 "constraints": self.constraints,
-                "start": [0, 0],
+                "start": [0] * self.dims,
                 "goal": list(self.goal),
                 "shortest_path": self.shortest_path,
                 "max_moves": self.max_moves,
@@ -144,14 +185,18 @@ class MazeRun:
     @classmethod
     def from_dict(cls, data: dict) -> MazeRun:
         if data.get("format") != MAZES_FORMAT:
-            raise ReplayError("Not a constraint-maze run file")
-        if data.get("version") != VERSION:
+            raise ReplayError(
+                "Not a current run file. Convert older 3D runs with "
+                "python -m minigrid.mazes.runs organize"
+            )
+        if data.get("version") not in (1, VERSION):
             raise ReplayError(f"Unsupported run file version {data.get('version')}")
         maze = data["maze"]
         return cls(
             client=data["client"],
             model=data["model"],
             label=maze["label"],
+            dims=maze.get("dims", 2),
             size=maze["size"],
             seed=maze["seed"],
             constraints=list(maze.get("constraints", [])),
@@ -188,10 +233,18 @@ class MazeRun:
             raise ReplayError(f"{path} is missing or has malformed fields: {error}")
 
 
+def episode_name(record: MazeRun) -> str:
+    """The episode folder name: start time, maze kind, size, and seed."""
+    return (
+        f"{stamp(record.started_at)}-{record.label}-size{record.size}-seed{record.seed}"
+    )
+
+
 def snapshot(maze: Maze) -> dict:
     """The parts of a maze a run file stores."""
     return {
         "label": maze.label,
+        "dims": maze.dims,
         "size": maze.size,
         "seed": maze.seed,
         "constraints": [c.spec for c in maze.constraints],
@@ -217,7 +270,10 @@ class MazeRecorder:
         kind = event.get("type")
         if kind == "maze.episode_started":
             maze = Maze(
-                event["size"], event["seed"], registry.parse(event.get("constraints"))
+                event["size"],
+                event["seed"],
+                registry.parse(event.get("constraints")),
+                dims=event.get("dims", 2),
             )
             self._t0 = self._clock()
             self._events = [{"t": 0.0, **event}]
@@ -270,7 +326,7 @@ class MazeRecorder:
         return None
 
     def _write(self, record: MazeRun) -> Path:
-        name = f"{stamp(record.started_at)}-{record.label}-size{record.size}-seed{record.seed}"
+        name = episode_name(record)
         folder = new_episode_dir(self.directory, record.client, record.model, name)
         path = folder / RUN_FILE
         record.save(path)
@@ -289,7 +345,7 @@ def replay(record: MazeRun) -> Iterator[Maze]:
     for index, move in enumerate(record.moves, start=1):
         if move.attempt != index:
             raise ReplayError(f"Move {index} is numbered {move.attempt}")
-        if move.direction not in DIRECTIONS:
+        if move.direction not in maze.directions:
             raise ReplayError(f"Move {index} has unknown direction {move.direction!r}")
         if maze.outcome is not None:
             raise ReplayError(
@@ -331,7 +387,12 @@ class Check:
 def generator_matches(record: MazeRun) -> bool:
     """Whether today's code still builds the recorded maze from its seed."""
     try:
-        fresh = Maze(record.size, record.seed, registry.parse(record.constraints))
+        fresh = Maze(
+            record.size,
+            record.seed,
+            registry.parse(record.constraints),
+            dims=record.dims,
+        )
     except (ValueError, RuntimeError):
         return False
     stored = snapshot(fresh)

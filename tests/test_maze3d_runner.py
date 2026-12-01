@@ -10,16 +10,16 @@ from urllib.request import Request, urlopen
 import pygame
 import pytest
 
-from minigrid.maze3d import clients
-from minigrid.maze3d.audit import print_audit
-from minigrid.maze3d.clients import TOOL_NAME
 from minigrid.maze3d.environment import Maze3D
 from minigrid.maze3d.viewer import MazeViewer
+from minigrid.mazes import clients
+from minigrid.mazes.audit import print_audit
+from minigrid.mazes.clients import TOOL_NAME
 from tests.test_maze3d import route
 
 pytest.importorskip("mcp")
 
-from minigrid.maze3d import runner  # noqa: E402
+from minigrid.mazes import runner  # noqa: E402
 
 SCRIPTED_CLIENT = """
 import asyncio
@@ -65,7 +65,7 @@ def test_live_viewer_follows_mcp_moves(monkeypatch, tmp_path):
     monkeypatch.setattr(
         runner,
         "client_command",
-        lambda _client, _model, url, _prompt, _cwd: [
+        lambda _client, _model, url, _prompt, _cwd, **_: [
             sys.executable,
             "-c",
             SCRIPTED_CLIENT,
@@ -93,8 +93,7 @@ def test_live_viewer_follows_mcp_moves(monkeypatch, tmp_path):
         result = runner.play(
             "claude",
             "script",
-            2,
-            0,
+            Maze3D(2, 0),
             str(tmp_path),
             dict(os.environ),
             viewer,
@@ -181,12 +180,12 @@ def test_window_close_interrupts_wait(monkeypatch, tmp_path):
     monkeypatch.setattr(
         runner,
         "client_command",
-        lambda *_: [sys.executable, "-c", "import time; time.sleep(20)"],
+        lambda *_, **__: [sys.executable, "-c", "import time; time.sleep(20)"],
     )
     with MazeViewer() as viewer:
         pygame.event.post(pygame.event.Event(pygame.QUIT))
         result = runner.play(
-            "claude", "script", 2, 0, str(tmp_path), dict(os.environ), viewer
+            "claude", "script", Maze3D(2, 0), str(tmp_path), dict(os.environ), viewer
         )
     assert result.outcome == "cancelled"
     assert result.attempts == 0
@@ -245,8 +244,9 @@ def test_full_evaluation_stops_only_at_first_completed_zero_size():
         outcome = "goal" if size == 5 and seed == 0 else "visit_limit"
         return replace(episode, size=size, seed=seed, outcome=outcome)
 
+    full_3d = (range(5, 16), lambda _size: range(5))
     status = runner.evaluate(
-        True, run, records.append, lambda *args: summaries.append(args)
+        run, records.append, lambda *args: summaries.append(args), *full_3d
     )
     assert status == 0
     assert len(records) == 10
@@ -255,12 +255,12 @@ def test_full_evaluation_stops_only_at_first_completed_zero_size():
     records.clear()
     summaries.clear()
     status = runner.evaluate(
-        True,
         lambda size, seed: (
             run(size, seed) if seed == 0 else replace(episode, outcome="api_error")
         ),
         records.append,
         lambda *args: summaries.append(args),
+        *full_3d,
     )
     assert status == 1
     assert len(records) == 2

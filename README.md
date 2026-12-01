@@ -37,206 +37,185 @@ natural-looking instructions (e.g. “put the red ball next to the box on your l
 # Training an Agent
 The [rl-starter-files](https://github.com/lcswillems/torch-rl) is a repository with examples on how to train `Minigrid` environments with RL algorithms. This code has been tested and is known to work with this environment. The default hyper-parameters are also known to converge.
 
-# Constraint mazes
+# Maze benchmark
 
-The default benchmark is a plain 2D maze. Each constraint you choose is layered
-on top of it, so you can test one rule at a time or combine them. The maze is a
-MiniGrid `Grid`, and constraints use MiniGrid's own objects, such as `Door` and
-`Key`. The model moves with one tool that takes `north`, `south`, `east`, or
-`west`.
+The benchmark tests how well a language model plans through a maze it can only
+see one step at a time. You choose a model, a maze, and any constraints to add.
+Each run is saved so it can be scored, compared, and replayed as video later.
+It is inspired by [MazeEval](https://arxiv.org/html/2507.20395v1).
+
+## Setup
 
 ```console
-python -m minigrid.mazes --list-constraints
-python -m minigrid.mazes --client claude --model sonnet                         # baseline
-python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys
-python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2 --full
+python -m pip install -e '.[mazes]'
 ```
+
+The benchmark drives the model through its own command-line client, using your
+signed-in subscription rather than an API key:
+
+| Client | Install or update | Sign in | Needs |
+|---|---|---|---|
+| Claude Code (Claude Pro) | `npm i -g @anthropic-ai/claude-code` | `claude auth login` | 2.1.332 or later |
+| Codex CLI (ChatGPT Plus) | `npm i -g @openai/codex` | `codex login` | 0.172.0 or later |
+
+Every run first checks that the client is installed, new enough, and signed
+in, and says how to fix it if not. An old `claude` on your `PATH` (for example
+1.x) is the most common problem.
+
+## Running a model
+
+```console
+python -m minigrid.mazes --client claude --model sonnet                              # plain 2D maze
+python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys      # 2D with a locked door
+python -m minigrid.mazes --client claude --model sonnet --maze 3d                    # Alex's 3D cube
+python -m minigrid.mazes --client claude --model opus --maze 3d --constraint doors_keys=2
+python -m minigrid.mazes --client codex --model gpt-6.2-sol --constraint doors_keys --full
+python -m minigrid.mazes --list-constraints
+```
+
+| Option | What it chooses |
+|---|---|
+| `--client claude\|codex`, `--model NAME` | The model. `NAME` is whatever the client accepts, such as `sonnet`, `opus`, or a full model ID. |
+| `--maze 2d\|3d` | The maze. `2d` (default) is a square maze. `3d` is a cube of floors with passages up and down. |
+| `--constraint NAME[=OPTION]` | A constraint to add. Repeat it or separate with commas to combine constraints. |
+| `--size N` | Cells per side. Default 8 for 2D, 5 for 3D. |
+| `--seed S` | The first seed to try. Default 0. |
+| `--full` | Five seeds at each standard size (2D: 6 to 30; 3D: 5 to 15), stopping after the first size with no solves. |
+| `--headless` | No live window. |
+| `--runs DIR`, `--no-runs` | Where episodes are saved (default `runs/`), or don't save them. |
+| `--output FILE`, `--transcript FILE` | Also append each episode's summary, or every event, as JSONL. |
+
+`python -m minigrid.maze3d` still works and is the same as `--maze 3d`.
+
+A constraint such as `doors_keys` needs enough side branches in the maze. A
+seed that cannot hold it is skipped and the next one is used. The terminal says
+so, and the seed actually used is recorded with the run.
+
+## Mazes and constraints
+
+Every maze is a random [MiniGrid](https://minigrid.farama.org/) `Grid` with one
+route from the start to the goal. A 3D maze stacks one grid per floor.
+Constraints add MiniGrid objects and rules on top, and work in both 2D and 3D.
 
 | Constraint | What it does |
 |---|---|
-| `doors_keys[=N]` | N locked doors (default 1, at most 6) on the only route to the goal. Each key starts in a side branch before its door, so every door costs a detour. The model is told where the keys are and sees a door when it is next to it. Walking onto a key picks it up. The model holds one key at a time; picking up another swaps them. Walking into the door with its key unlocks it and uses up the key. |
-| `3d` | Coming next: Alex's cube maze as a constraint. For now, run it with `python -m minigrid.maze3d`. |
-
-`--size N` sets the cells per side (default 8), and `--seed S` sets the first
-seed to try. A constraint like `doors_keys` needs enough side branches, so a
-seed that cannot hold it is skipped and the next one is used. The seed is
-always recorded. `--full` runs five fitting seeds per size from 6 to 30, stopping
-after the first size with no solves. The other options (`--headless`,
-`--native-cli`, `--show-reasoning`, `--output`, `--runs`, `--no-runs`) work as
-they do for the 3D benchmark below.
-
-The optimal path follows the same rules as the model. The solver searches over
-the position plus each constraint's state, such as which key is held and which
-doors are open, using the same step function as real moves. Efficiency is
-therefore measured against a path that fetches the keys.
-
-Runs are saved and rendered the same way as 3D runs (see
-[Replaying runs as video](#replaying-runs-as-video)). They share `runs/` and
-`index.csv`, which has `maze`, `constraints`, and `constraint_metrics` columns
-(for example, door bumps and doors opened). A 2D run renders as a board, with
-each constraint drawing its own objects and lines in the stats panel:
-
-```console
-python -m minigrid.mazes.render runs/claude-sonnet/20261201-215829-2d-doors_keys2-size10-seed0 --captions
-```
+| `doors_keys[=N]` | N locked doors (default 1, at most 6), each a MiniGrid `Door` on the only route to the goal. Its `Key` starts in a side branch before it, so every door costs a detour. The model is told where every key is and sees a door when it is next to it. Walking onto a key picks it up, and the model holds one key at a time (picking up another swaps them). Walking into the door with its key unlocks it for good and uses up the key. In 3D, doors sit on passages within a floor. |
 
 To add a constraint, write a `Constraint` subclass in
 `minigrid/mazes/constraints/` and add it to `REGISTRY` there. A constraint
 places its objects, keeps a hashable state, decides each move (`enter`), adds
-observation fields and prompt text, reports metrics, and draws itself. The
-solver, runner, recording, replay check, and renderer need no changes.
-`doors_keys.py` is the worked example.
+observation fields and prompt text, reports metrics, and draws itself on the
+replay. The solver, runner, recording, replay check, and renderer need no
+changes. `doors_keys.py` is the worked example.
 
-# 3D maze benchmark
+## What the model sees
 
-The benchmark uses local MiniGrid grids and walls to build cubic mazes. The
-model receives coordinates and six wall distances and navigates through one
-local MCP tool. The spectator window follows the model with a top-down floor
-map and a labeled 3D cutaway. It marks visited cells, the start, the goal, and
-passages up and down.
+The model has one tool, `move`, which takes one of the maze's directions
+(`north`, `south`, `east`, `west`, plus `up` and `down` in 3D). After every move
+it receives its position, the goal, and `wall_distances`: how many open cells lie
+in a straight line in each direction (0 means a wall). Constraints add their own
+fields, such as `carrying`, `keys`, and `doors`. A move into a wall is allowed but
+blocked. It counts as an attempt and a wall hit.
 
-Install the benchmark extra, then use the CLI for your subscription. The extra
-also installs `imageio[ffmpeg]` for rendering runs as video.
+An episode ends when the model reaches the goal, enters any cell for the tenth
+time, or uses three attempts per cell. **Efficiency** is the optimal number of
+moves divided by the attempts used, on solved runs. The optimal path is found by
+a search that follows the same rules as the model, so with doors it includes
+fetching the keys.
 
-```console
-python -m pip install -e '.[maze3d]'
+Each episode runs in a fresh, isolated session with the client's own tools
+(shell, files, web) turned off, so the model can only call `move`.
 
-# ChatGPT Plus via Codex CLI
-codex login
-python -m minigrid.maze3d --client codex --model gpt-6.2-sol
-
-# Claude Pro via Claude Code
-claude auth login
-python -m minigrid.maze3d --client claude --model sonnet
-```
-
-The clients use their signed-in subscriptions. The runner uses an isolated
-working directory, disables built-in execution tools, and exposes a
-loopback-only maze server. For Codex it switches the selected model to direct
-tool calling in a temporary catalog and checks the advertised tools before
-starting an episode. Use Codex CLI 0.172.0 and Claude Code 2.1.332 or later.
-Check with `claude --version`. An older global install (for example 1.x) fails
-on the login check, so update it with `npm i -g @anthropic-ai/claude-code`.
-
-On Windows, `--headless` runs work with Claude Code. Set
-`PYTHONIOENCODING=utf-8` when redirecting the terminal output to a file, so the
-arrows and dots in the audit lines are saved correctly. `--native-cli` is
-Linux-only.
-
-The terminal you launch from shows the client’s tool inventory and tool calls
-alongside the maze's move receipts. Add `--raw-events` for the original client
-JSON events and the maze receipts as JSON. On Linux, you can open the audit and
-spectator side by side from a new terminal using
-`xdg-terminal-exec -- python -m minigrid.maze3d --client codex --model gpt-5.6-luna`.
-
-In automated mode, each Codex episode starts a fresh `codex exec --json` session.
-The terminal displays its session ID, prompt, tool calls, and replies. Add
-`--show-reasoning` to request the detailed reasoning summaries Codex can
-publish, and `--transcript session.jsonl` to save all emitted events plus the
-maze's prompt, receipts, and outcome. The transcript contains the client-visible
-session. The model's private reasoning is unavailable.
-
-Use `--native-cli` on Linux to open the actual interactive client in a
-separate terminal alongside the maze. This requires `xdg-terminal-exec`.
-Claude Code runs in restricted mode. Codex attaches its terminal to a
-separate, locally audited app-server thread using the signed-in, file-backed
-Codex login.
-
-```console
-python -m minigrid.maze3d --client codex --model gpt-5.6-luna --native-cli --show-reasoning
-python -m minigrid.maze3d --client claude --model sonnet --native-cli
-```
-
-Use Ctrl+O in Claude Code to expand its transcript. During a benchmark, use
-the terminal for viewing so the model receives only the benchmark prompt and
-maze observations.
-
-The default run uses a single 5×5×5 maze with seed 0. Add `--full` to run
-five seeds per size from 5 through 15, stopping after the first size with zero
-solves. Add `--headless` to skip the window and `--output results.jsonl` to
-append episode records to a file. By default, JSONL goes to stdout and the
-audit and per-size summary go to stderr. Escape or closing the window ends the run.
-
-The maze stops when the model reaches the goal, enters a cell for the tenth
-time, or uses three move attempts per cell. Efficiency is shortest-path length
-divided by attempts on successful runs. The results characterize the models
-with their respective CLI harnesses on this 3D task. The benchmark is inspired
-by [MazeEval](https://arxiv.org/html/2507.20395v1).
-
-## Replaying runs as video
-
-Every episode is also saved in its own folder under `runs/` (change it with
-`--runs DIR`, or turn it off with `--no-runs`):
+## Where results go
 
 ```
 runs/
-  index.csv                         one row per run, rebuilt after every save
-  claude-sonnet/                    <client>-<model>
-    20261201-193622-size5-seed0/    <UTC start time>-size<N>-seed<S>
-      run.json                      the replayable record
-      events.jsonl                  every client and maze event of the episode
-      floors-captions.mp4           renders land here by default
-  comparisons/                      side-by-side renders
+  index.csv                                  one row per run, for a spreadsheet
+  claude-sonnet/                             <client>-<model>
+    20261201-215829-2d-doors_keys2-size10-seed0/
+      run.json                               the replayable record
+      events.jsonl                           every client and maze event
+      board.mp4                              renders land here
+  comparisons/                               side-by-side renders
 ```
 
-The contents of `runs/` are git-ignored, so results and videos stay on your
-machine. Only the empty folder is tracked. Share a run by sending its episode
-folder; anyone can render it again from `run.json` alone.
+Episode folders are named `<UTC start time>-<maze>-size<N>-seed<S>`, where the
+maze is `2d`, `3d`, or either with constraints, such as `3d-doors_keys2`.
+`index.csv` lists the maze, constraints, outcome, attempts, optimal moves, wall
+hits, reversals, efficiency, constraint metrics (such as door bumps), duration,
+and tokens for every run.
 
-`run.json` holds the maze's size, seed, and a copy of every open passage. It
-also has the prompt, each move attempt with its direction, resulting position,
-wall hit, and timestamp, the model's messages, and the final result. `index.csv`
-lists outcome, attempts, shortest path, wall hits, reversals, efficiency,
-duration, and tokens for every run, ready for a spreadsheet.
-
-Render a run afterwards without calling the model again. Give it the episode
-folder (or its `run.json`):
+`run.json` stores the whole maze (every passage and constraint layout), the
+prompt, every observation the model received with its timestamp, the model's
+messages, and the result. The contents of `runs/` are git-ignored, so results
+stay on your machine. To share a run, send its folder.
 
 ```console
-python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0
-python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0 --style floors --captions
+python -m minigrid.mazes.runs list       # table of every run
+python -m minigrid.mazes.runs index      # rebuild index.csv
+python -m minigrid.mazes.runs organize   # bring older runs up to date
+```
+
+`organize` converts runs from the first version of the 3D benchmark to the
+current format (keeping the original as `run.v1.json`), adds the maze kind to
+folder names, and moves loose run files into folders.
+
+## Replaying runs as video
+
+Render any saved run without calling the model again. Give it the episode
+folder:
+
+```console
+python -m minigrid.mazes.render runs/claude-sonnet/<episode folder>
+python -m minigrid.mazes.render runs/claude-sonnet/<episode folder> --captions --timing real
+python -m minigrid.mazes.render runs/claude-sonnet/<3D episode> --style floors
 python -m minigrid.mazes.render runs/claude-sonnet/A --compare runs/claude-opus/B
-python -m minigrid.mazes.render runs/claude-sonnet/20261201-193622-size5-seed0 --check
+python -m minigrid.mazes.render runs/claude-sonnet/<episode folder> --check
 ```
 
-Without `--out`, a render is saved in the episode folder and named after its
-settings, such as `floors-captions.mp4` or `live-real.mp4`. A comparison goes to
-`runs/comparisons/`. Use `--format gif` or `--format png` for other file types.
+Before drawing, the renderer rebuilds the maze from `run.json` and replays every
+move. If any observation differs from what the model was shown, it refuses to
+render.
 
-To look after the folder:
-
-```console
-python -m minigrid.maze3d.runs list       # table of every run
-python -m minigrid.maze3d.runs index      # rebuild index.csv
-python -m minigrid.maze3d.runs organize   # move old flat run files into folders
-```
-
-Before drawing, the renderer rebuilds the maze from the stored passages and
-replays every move through `Maze3D.move`. If any position, wall hit, or outcome
-differs from the file, it refuses to render. If a later change to the generator
-means the seed no longer produces the recorded maze, it warns and renders from
-the stored passages.
-
-- `--style live` (default) is the spectator window's view, drawn off-screen.
-  `--style floors` shows every level at once, with the shortest path shaded, the
-  model's trail, a red mark on each wall it hit, and a running stats panel.
-- `--timing fixed` (default) gives each move `--step-seconds` (0.3). `--timing real`
-  follows the recorded pace and shortens pauses to at most `--max-pause` (2 s).
-  `--speed` scales either one.
+- **2D runs** are drawn as a board, with the shortest path shaded, the model's
+  trail, a red mark on every blocked move, each constraint's objects (doors and
+  keys), and a stats panel.
+- **3D runs** use `--style live` (default, the live window's view) or
+  `--style floors` (every floor side by side, including constraints).
+- `--timing fixed` (default) gives each move 0.3 s (`--step-seconds`). `--timing
+  real` follows the recorded pace, shortening pauses to at most `--max-pause`
+  (2 s). `--speed` scales either one.
 - `--captions` shows the model's messages and reasoning summaries under the maze.
-  Fixed timing holds each one long enough to read. Runs made with Codex
-  `--native-cli` record no messages, so they have no captions.
 - `--compare` plays a second run beside the first, for example two models on the
   same seed.
-- The output can be `.mp4`, `.gif`, or `.png` (the final frame). `--size WxH` sets
-  each run's view. A 70-move run renders to MP4 in about 6 seconds. MP4 is the
-  better choice for long runs, because GIFs get large.
+- Without `--out`, the render goes into the episode folder, named after its
+  settings (such as `board-captions.mp4`). Use `--format gif` or `--format png`
+  for other types. MP4 is best for long runs.
 
-The benchmark's tests, including recording, replay checks, and rendering, run
-without a model subscription:
+## Watching live and client details
+
+Without `--headless`, a window follows the model: the board for 2D, and a floor
+map with a 3D cutaway for 3D. Escape or closing the window ends the run. The
+terminal shows the client's tool calls next to the maze's move results. Add
+`--raw-events` for the original JSON events.
+
+- **Codex:** each episode starts a fresh `codex exec --json` session. Before the
+  episode, the runner switches the model to direct tool calling in a temporary
+  catalog and checks the advertised tools. `--show-reasoning` requests the
+  detailed reasoning summaries Codex can publish. The model's private reasoning
+  is unavailable.
+- **`--native-cli`** (Linux, needs `xdg-terminal-exec`) opens the real
+  interactive client in a separate terminal. Claude Code runs in restricted
+  mode. Codex attaches to a locally audited app-server thread. Codex native runs
+  record no messages, so their videos have no captions.
+
+## Tests
+
+The tests cover the mazes, constraints, recording, replay check, rendering, and
+a scripted client through the real move tool. They need no model subscription:
 
 ```console
-python -m pytest tests/test_maze3d.py tests/test_maze3d_runner.py tests/test_maze3d_replay.py
+python -m pytest tests/test_mazes.py tests/test_maze3d.py tests/test_maze3d_runner.py tests/test_maze3d_replay.py
 ```
 
 # Citation

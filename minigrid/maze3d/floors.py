@@ -9,18 +9,20 @@ numbers. A cube with one level would show as a single 2D maze.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
 
 import pygame
 
-from minigrid.maze3d.environment import Direction, Maze3D, Position
-from minigrid.maze3d.viewer import (
+from minigrid.mazes.frames import ReplayFrame, outcome_label
+from minigrid.mazes.maze import Direction, Maze, Position
+from minigrid.mazes.palette import (
     AGENT,
     BACKGROUND,
     FLOOR,
     GOAL,
     LIFT,
     MUTED,
+    OLD_HIT,
+    OPTIMAL,
     PANEL,
     START,
     TEXT,
@@ -28,36 +30,9 @@ from minigrid.maze3d.viewer import (
     WALL_HIT,
 )
 
-OPTIMAL = (150, 170, 196, 90)
-OLD_HIT = (168, 98, 88)
 SIDE_WIDTH = 300
-OUTCOME_LABELS = {
-    "goal": "Goal reached",
-    "visit_limit": "Visit limit reached",
-    "move_limit": "Move limit reached",
-    "cancelled": "Cancelled",
-    "api_error": "API error",
-    "context_limit": "Context limit reached",
-    "tool_protocol_error": "Tool protocol error",
-    "unfinished": "Unfinished",
-}
 
-
-@dataclass
-class ReplayFrame:
-    """The replay after ``k`` of ``n`` moves."""
-
-    maze: Maze3D
-    k: int
-    n: int
-    trail: list[Position] = field(default_factory=list)
-    hits: list[tuple[Position, Direction, int]] = field(default_factory=list)
-    outcome: str | None = None
-    """The recorded outcome, set only on the final frame."""
-
-
-def outcome_label(outcome: str) -> str:
-    return OUTCOME_LABELS.get(outcome, outcome.replace("_", " ").capitalize())
+__all__ = ["FloorMapScene", "ReplayFrame", "outcome_label"]
 
 
 def _grid_shape(count: int, width: int, height: int, size: int) -> tuple[int, int, int]:
@@ -93,7 +68,7 @@ class FloorMapScene:
 
     # ---- layout -------------------------------------------------------
 
-    def _prepare(self, maze: Maze3D) -> None:
+    def _prepare(self, maze: Maze) -> None:
         if self._layout:
             return
         width, height = self._screen.get_size()
@@ -139,6 +114,21 @@ class FloorMapScene:
         _, x0, y0, cell = self._layout[position[2]]
         return x0 + position[0] * cell, y0 + position[1] * cell
 
+    # ---- geometry used by constraints ---------------------------------------------
+
+    @property
+    def cell_px(self) -> int:
+        return self._layout[0][3]
+
+    def cell_center(self, position: Position) -> tuple[int, int]:
+        return self._point(position)
+
+    def edge_center(self, edge) -> tuple[int, int]:
+        *position, direction = edge
+        cx, cy = self._point(tuple(position))
+        half = self.cell_px // 2
+        return (cx + half, cy) if direction == "east" else (cx, cy + half)
+
     # ---- drawing ------------------------------------------------------
 
     def show(self, frame: ReplayFrame) -> None:
@@ -160,10 +150,12 @@ class FloorMapScene:
         self._screen.blit(self._overlay, (0, 0))
         self._draw_trail(frame.trail)
         self._draw_hits(frame.hits, frame.k)
+        for constraint, state in zip(maze.constraints, maze.states):
+            constraint.draw(self, maze, state)
         self._draw_markers(maze)
         self._draw_side(frame)
 
-    def _draw_level(self, maze: Maze3D, z: int, visited: set[Position]) -> None:
+    def _draw_level(self, maze: Maze, z: int, visited: set[Position]) -> None:
         panel, x0, y0, cell = self._layout[z]
         current = maze.position[2] == z
         pygame.draw.rect(self._screen, PANEL, panel, border_radius=10)
@@ -252,7 +244,7 @@ class FloorMapScene:
                     width,
                 )
 
-    def _draw_markers(self, maze: Maze3D) -> None:
+    def _draw_markers(self, maze: Maze) -> None:
         for z in range(maze.size):
             _, x0, y0, cell = self._layout[z]
             box = max(3, round(cell * 0.8))
@@ -310,6 +302,9 @@ class FloorMapScene:
             (f"Shortest path  {maze.shortest_path}", TEXT),
             (f"Goal  {list(maze.goal)}", GOAL),
         ]
+        for constraint, state in zip(maze.constraints, maze.states):
+            rows.append(("", TEXT))
+            rows += constraint.side_lines(maze, state)
         if frame.outcome is not None:
             done = frame.outcome == "goal"
             rows += [
@@ -333,7 +328,8 @@ class FloorMapScene:
             ("Start", "start"),
             ("Goal", "goal"),
         ]
-        top = side.bottom - 24 * len(legend) - 10
+        extra = [item for c in maze.constraints for item in c.legend()]
+        top = side.bottom - 24 * (len(legend) + len(extra)) - 10
         if top < y + 6:
             return  # Too short for the legend; the numbers matter more.
         y = top
@@ -358,6 +354,10 @@ class FloorMapScene:
                     width=2,
                     border_radius=2,
                 )
+            self._label(text, (x + 26, y), MUTED, font=self._small)
+            y += 24
+        for text, draw in extra:
+            draw(self._screen, x + 9, y + 8)
             self._label(text, (x + 26, y), MUTED, font=self._small)
             y += 24
 

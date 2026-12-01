@@ -7,6 +7,8 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Iterator
 
+from minigrid.mazes.executables import resolve_command
+
 
 class CodexServer:
     def __init__(self, connection, socket_path: Path):
@@ -62,12 +64,14 @@ def codex_server(
         from websockets.sync.client import unix_connect
     except ModuleNotFoundError as error:
         raise RuntimeError(
-            "Install the native Codex dependency with pip install -e '.[maze3d]'"
+            "Install the native Codex dependency with pip install -e '.[mazes]'"
         ) from error
 
     socket_path = Path(env["CODEX_HOME"]) / "maze.sock"
     process = subprocess.Popen(
-        ["codex", "app-server", "--listen", f"unix://{socket_path}", *options],
+        resolve_command(
+            ["codex", "app-server", "--listen", f"unix://{socket_path}", *options], env
+        ),
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,

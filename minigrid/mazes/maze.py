@@ -1,8 +1,9 @@
-"""The base maze: a random 2D grid that constraints are layered on.
+"""The maze every benchmark run uses: a random 2D grid, or a 3D cube of them.
 
-The maze is one MiniGrid ``Grid`` at double resolution. Cells sit on odd
+Each floor is one MiniGrid ``Grid`` at double resolution. Cells sit on odd
 coordinates and the grid cell between two neighboring cells is either a
-``Wall`` or open. Constraints add their own MiniGrid objects (doors, keys,
+``Wall`` or open. A 3D maze stacks ``size`` floors and keeps a set of open
+passages between them. Constraints add their own MiniGrid objects (doors, keys,
 floor tiles) and their own movement rules.
 
 Every move goes through ``Maze.step``, and the solver searches with the same
@@ -16,38 +17,47 @@ import json
 import random
 from collections import Counter, deque
 from dataclasses import dataclass, field
-from itertools import count
-from typing import TYPE_CHECKING, Iterable, Literal, Sequence, get_args
+from itertools import count, product
+from typing import TYPE_CHECKING, Iterable, Literal, Sequence
 
 from minigrid.core.grid import Grid
-from minigrid.core.world_object import Goal, Wall
+from minigrid.core.world_object import Goal, Wall, WorldObj
 
 if TYPE_CHECKING:
     from minigrid.mazes.constraints.base import Constraint
 
-Position = tuple[int, int]
-Direction = Literal["north", "south", "east", "west"]
+Position = tuple[int, ...]
+"""(x, y) in a 2D maze, (x, y, z) in a 3D one."""
+Direction = Literal["north", "south", "east", "west", "up", "down"]
 MazeOutcome = Literal["goal", "visit_limit", "move_limit"]
-Edge = tuple[int, int, Direction]
-"""A passage from (x, y) going east or south."""
+Edge = tuple
+"""A passage, named from its lower end: (*position, "east" | "south" | "up")."""
+Location = tuple[int, int, int]
+"""(floor, grid x, grid y) of a cell or passage in the MiniGrid floors."""
 
-DIRECTIONS: tuple[Direction, ...] = get_args(Direction)
-FORWARD: tuple[Direction, ...] = ("east", "south")
-OFFSETS: dict[Direction, Position] = {
-    "north": (0, -1),
-    "south": (0, 1),
-    "east": (1, 0),
-    "west": (-1, 0),
+FLAT: tuple[Direction, ...] = ("north", "south", "east", "west")
+DIRECTIONS_3D: tuple[Direction, ...] = (*FLAT, "up", "down")
+DIRECTIONS = FLAT
+"""The directions of the default 2D maze."""
+OFFSETS: dict[Direction, tuple[int, int, int]] = {
+    "north": (0, -1, 0),
+    "south": (0, 1, 0),
+    "east": (1, 0, 0),
+    "west": (-1, 0, 0),
+    "up": (0, 0, 1),
+    "down": (0, 0, -1),
 }
 OPPOSITE: dict[Direction, Direction] = {
     "north": "south",
     "south": "north",
     "east": "west",
     "west": "east",
+    "up": "down",
+    "down": "up",
 }
 VISIT_LIMIT = 10
 
-BASE_PROMPT = """Navigate the maze to the goal using the move tool. Call it one direction
+PROMPT_2D = """Navigate the maze to the goal using the move tool. Call it one direction
 at a time and use each result before choosing the next move. Keep moving until
 the maze reports that the episode has ended. Coordinates are [x, y].
 East and west are +x and -x. South and north are +y and -y.
@@ -55,6 +65,16 @@ wall_distances gives the number of consecutive traversable cells in each
 direction. A distance of zero means a wall. A move attempts one step even if
 the distance is greater than one. A blocked move leaves you in place. After a
 terminal result, stop calling tools.
+"""
+
+PROMPT_3D = """Navigate the 3D maze to the goal using the move tool. Call it one direction
+at a time and use each result before choosing the next move. Keep moving until
+the maze reports that the episode has ended. Coordinates are [x, y, z].
+East and west are +x and -x. South and north are +y and -y.
+Up and down are +z and -z. wall_distances gives the number of consecutive
+traversable cells in each direction. A distance of zero means a wall.
+A move attempts one step even if the distance is greater than one.
+A blocked move leaves you in place. After a terminal result, stop calling tools.
 """
 
 
@@ -74,12 +94,10 @@ class Step:
 
 
 class Maze:
-    """A square 2D maze with optional constraints.
+    """A square 2D maze or a cubic 3D maze, with optional constraints.
 
     ``edges`` and ``layouts`` rebuild a recorded maze instead of generating one.
     """
-
-    directions: tuple[Direction, ...] = DIRECTIONS
 
     def __init__(
         self,
@@ -87,9 +105,12 @@ class Maze:
         seed: int,
         constraints: Sequence[Constraint] = (),
         *,
+        dims: int = 2,
         edges: Iterable[Edge] | None = None,
         layouts: dict[str, dict] | None = None,
     ):
+        if dims not in (2, 3):
+            raise ValueError("A maze has 2 or 3 dimensions")
         if size < 2:
             raise ValueError("A maze must have at least two cells per side")
         names = [constraint.name for constraint in constraints]
@@ -97,15 +118,21 @@ class Maze:
             raise ValueError("Each constraint can be used once")
         self.size = size
         self.seed = seed
-        self.start: Position = (0, 0)
-        self.goal: Position = (size - 1, size - 1)
-        self.max_moves = 3 * size**2
-        self.grid = self._closed_grid()
+        self.dims = dims
+        self.directions: tuple[Direction, ...] = FLAT if dims == 2 else DIRECTIONS_3D
+        self.forward: tuple[Direction, ...] = (
+            ("east", "south") if dims == 2 else ("east", "south", "up")
+        )
+        self.start: Position = (0,) * dims
+        self.goal: Position = (size - 1,) * dims
+        self.max_moves = 3 * size**dims
+        self.floors = [self._closed_floor() for _ in range(size if dims == 3 else 1)]
+        self._vertical: set[tuple[int, int, int]] = set()
         if edges is None:
             self._carve(random.Random(seed))
         else:
             self._open(edges)
-        self.grid.set(*self.cell(self.goal), Goal())
+        self.put(self.cell(self.goal), Goal())
 
         self.constraints: tuple[Constraint, ...] = tuple(constraints)
         for constraint in self.constraints:
@@ -118,7 +145,7 @@ class Maze:
         self.states: tuple = tuple(c.initial_state(self) for c in self.constraints)
         self._initial_states = self.states
 
-        self.position = self.start
+        self.position: Position = self.start
         self.attempts = 0
         self.reversals = 0
         self.blocked: Counter[str] = Counter()
@@ -141,44 +168,62 @@ class Maze:
 
     @property
     def label(self) -> str:
-        """A short name for the maze kind, such as ``2d`` or ``2d-doors_keys2``."""
-        parts = ["2d", *(c.spec.replace("=", "") for c in self.constraints)]
+        """The maze kind, such as ``2d``, ``3d``, or ``2d-doors_keys2``."""
+        parts = [f"{self.dims}d", *(c.spec.replace("=", "") for c in self.constraints)]
         return "-".join(parts)
 
-    def _closed_grid(self) -> Grid:
+    def _closed_floor(self) -> Grid:
         width = 2 * self.size + 1
-        grid = Grid(width, width)
+        floor = Grid(width, width)
         for y in range(width):
             if y % 2 == 0:
-                grid.horz_wall(0, y)
+                floor.horz_wall(0, y)
             else:
                 for x in range(0, width, 2):
-                    grid.set(x, y, Wall())
-        return grid
+                    floor.set(x, y, Wall())
+        return floor
 
     @staticmethod
-    def cell(position: Position) -> tuple[int, int]:
-        """Where a maze cell sits in the MiniGrid grid."""
-        return 2 * position[0] + 1, 2 * position[1] + 1
+    def level(position: Position) -> int:
+        return position[2] if len(position) == 3 else 0
+
+    def cell(self, position: Position) -> Location:
+        """Where a maze cell sits in the MiniGrid floors."""
+        return self.level(position), 2 * position[0] + 1, 2 * position[1] + 1
+
+    def get(self, where: Location) -> WorldObj | None:
+        floor, x, y = where
+        return self.floors[floor].get(x, y)
+
+    def put(self, where: Location, obj: WorldObj | None) -> None:
+        floor, x, y = where
+        self.floors[floor].set(x, y, obj)
 
     @staticmethod
     def neighbor(position: Position, direction: Direction) -> Position:
-        dx, dy = OFFSETS[direction]
-        return position[0] + dx, position[1] + dy
+        return tuple(p + o for p, o in zip(position, OFFSETS[direction]))
+
+    def edge(self, position: Position, direction: Direction) -> Edge:
+        """The passage between a cell and its neighbor, named from its lower end."""
+        if direction in self.forward:
+            return (*position, direction)
+        return (*self.neighbor(position, direction), OPPOSITE[direction])
 
     @staticmethod
-    def edge(position: Position, direction: Direction) -> Edge:
-        """The passage between a cell and its neighbor, named from its lower end."""
-        if direction in FORWARD:
-            return (*position, direction)
-        dx, dy = OFFSETS[direction]
-        return position[0] + dx, position[1] + dy, OPPOSITE[direction]
+    def is_flat(edge: Edge) -> bool:
+        return edge[-1] != "up"
 
-    def passage_cell(self, edge: Edge) -> tuple[int, int]:
-        """Where the passage between two cells sits in the MiniGrid grid."""
-        x, y, direction = edge
-        nx, ny = self.neighbor((x, y), direction)
-        return x + nx + 1, y + ny + 1
+    def passage_cell(self, edge: Edge) -> Location:
+        """Where a passage on one floor sits in the MiniGrid floors."""
+        *position, direction = edge
+        if direction == "up":
+            raise ValueError("Passages between floors are not grid cells")
+        other = self.neighbor(tuple(position), direction)
+        return (
+            self.level(position),
+            position[0] + other[0] + 1,
+            position[1] + other[1] + 1,
+        )
 
     def in_bounds(self, position: Position) -> bool:
         return all(0 <= c < self.size for c in position)
@@ -188,46 +233,61 @@ class Maze:
         visited = {self.start}
         while stack:
             current = stack[-1]
-            options = [
-                self.neighbor(current, d)
-                for d in DIRECTIONS
-                if self.in_bounds(self.neighbor(current, d))
-                and self.neighbor(current, d) not in visited
-            ]
+            options = []
+            for direction in self.directions:
+                candidate = self.neighbor(current, direction)
+                if candidate not in visited and self.in_bounds(candidate):
+                    options.append(candidate)
             if not options:
                 stack.pop()
                 continue
             chosen = rng.choice(options)
-            self.grid.set(current[0] + chosen[0] + 1, current[1] + chosen[1] + 1, None)
+            self._connect(current, chosen)
             visited.add(chosen)
             stack.append(chosen)
 
+    def _connect(self, a: Position, b: Position) -> None:
+        if self.level(a) == self.level(b):
+            self.put((self.level(a), a[0] + b[0] + 1, a[1] + b[1] + 1), None)
+        else:
+            self._vertical.add((a[0], a[1], min(self.level(a), self.level(b))))
+
     def _open(self, edges: Iterable[Edge]) -> None:
-        for x, y, direction in edges:
-            if direction not in FORWARD:
-                raise ValueError(f"Edges must go {', '.join(FORWARD)}: {direction!r}")
-            other = self.neighbor((x, y), direction)
-            if not (self.in_bounds((x, y)) and self.in_bounds(other)):
-                raise ValueError(f"Edge {(x, y, direction)} leaves the maze")
-            self.grid.set(*self.passage_cell((x, y, direction)), None)
+        for edge in edges:
+            *position, direction = edge
+            position = tuple(position)
+            if len(position) != self.dims or direction not in self.forward:
+                raise ValueError(f"Edge {tuple(edge)} does not fit a {self.dims}D maze")
+            other = self.neighbor(position, direction)
+            if not (self.in_bounds(position) and self.in_bounds(other)):
+                raise ValueError(f"Edge {tuple(edge)} leaves the maze")
+            self._connect(position, other)
 
     def opening(self, position: Position, direction: Direction) -> Position | None:
         """The neighbor through a passage, ignoring anything a constraint put there."""
+        if direction not in self.directions:
+            return None
         other = self.neighbor(position, direction)
         if not self.in_bounds(other):
             return None
-        cell = self.grid.get(*self.passage_cell(self.edge(position, direction)))
-        return other if not isinstance(cell, Wall) else None
+        if direction in ("up", "down"):
+            low = min(self.level(position), self.level(other))
+            is_open = (position[0], position[1], low) in self._vertical
+        else:
+            is_open = not isinstance(
+                self.get(self.passage_cell(self.edge(position, direction))), Wall
+            )
+        return other if is_open else None
 
     def open_edges(self) -> list[Edge]:
         """Every passage once, in a stable order."""
-        return [
-            (x, y, direction)
-            for y in range(self.size)
-            for x in range(self.size)
-            for direction in FORWARD
-            if self.opening((x, y), direction) is not None
-        ]
+        edges = []
+        for coords in product(range(self.size), repeat=self.dims):
+            position = coords[::-1]
+            for direction in self.forward:
+                if self.opening(position, direction) is not None:
+                    edges.append((*position, direction))
+        return edges
 
     def tree_route(self) -> list[Position]:
         """The only route from the start to the goal, ignoring constraints."""
@@ -235,7 +295,7 @@ class Maze:
         queue = deque([self.start])
         while queue:
             current = queue.popleft()
-            for direction in DIRECTIONS:
+            for direction in self.directions:
                 other = self.opening(current, direction)
                 if other is not None and other not in parents:
                     parents[other] = current
@@ -253,7 +313,7 @@ class Maze:
         queue = deque([self.start])
         while queue:
             current = queue.popleft()
-            for direction in DIRECTIONS:
+            for direction in self.directions:
                 other = self.opening(current, direction)
                 if (
                     other is not None
@@ -283,6 +343,10 @@ class Maze:
             cost += entry.extra_cost
         return Step(other, tuple(updated), events, None, cost)
 
+    def passage(self, position: Position, direction: Direction) -> Position | None:
+        """Where a move from ``position`` would lead now, or None if blocked."""
+        return self.step(position, self.states, direction).destination
+
     def _solve(self) -> list[tuple[Direction, int]]:
         """The cheapest moves to the goal, as (direction, cost) pairs."""
         start = (self.start, self.states)
@@ -301,7 +365,7 @@ class Maze:
                     state, direction, step_cost = parents[state]
                     moves.append((direction, step_cost))
                 return moves[::-1]
-            for direction in DIRECTIONS:
+            for direction in self.directions:
                 result = self.step(position, states, direction)
                 if result.destination is None:
                     continue
@@ -311,6 +375,8 @@ class Maze:
                     best[after] = total
                     parents[after] = (state, direction, result.cost)
                     heapq.heappush(queue, (total, next(tie), after))
+        if not self.constraints:
+            raise RuntimeError("Generated maze is disconnected")
         raise PlacementError("The goal cannot be reached under these constraints")
 
     def optimal_route(self) -> list[Position]:
@@ -333,7 +399,7 @@ class Maze:
 
     def observe(self) -> dict:
         distances = {}
-        for direction in DIRECTIONS:
+        for direction in self.directions:
             current, distance = self.position, 0
             while True:
                 result = self.step(current, self.states, direction)
@@ -358,7 +424,7 @@ class Maze:
         return {"events": self.last_events, "blocked_by": self.last_blocked_by}
 
     def prompt(self) -> str:
-        sections = [BASE_PROMPT]
+        sections = [PROMPT_2D if self.dims == 2 else PROMPT_3D]
         sections += [c.prompt(self) for c in self.constraints]
         observation = json.dumps(self.observe())
         return "".join(sections) + "Initial observation:\n" + observation

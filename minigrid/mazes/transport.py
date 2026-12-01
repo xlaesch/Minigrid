@@ -18,7 +18,8 @@ from typing import Iterator, Literal, Sequence
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 
-from minigrid.maze3d.environment import DIRECTIONS, Direction
+from minigrid.mazes.executables import resolve_command
+from minigrid.mazes.maze import Direction
 
 
 @dataclass
@@ -37,11 +38,8 @@ Events = Queue[MoveRequest | ClientExit | dict]
 
 
 @contextmanager
-def maze_server(
-    events: Events, directions: Sequence[str] | None = None
-) -> Iterator[str]:
-    """Serve the move tool. ``directions`` limits it, for example to the four
-    flat directions of a 2D maze; the default is the six 3D directions."""
+def maze_server(events: Events, directions: Sequence[str]) -> Iterator[str]:
+    """Serve the move tool, accepting exactly ``directions`` (the maze's own)."""
     path = f"/{secrets.token_urlsafe(24)}/mcp"
     mcp = FastMCP(
         "maze",
@@ -58,7 +56,7 @@ def maze_server(
         observation = await asyncio.wrap_future(result)
         return json.dumps(observation, separators=(",", ":"))
 
-    allowed = tuple(directions or DIRECTIONS)
+    allowed = tuple(directions)
     # The tool schema lists exactly the directions this maze accepts.
     move.__annotations__ = {"direction": Literal[allowed], "return": str}
     mcp.tool(structured_output=False)(move)
@@ -125,7 +123,7 @@ def client_process(
 
     with tempfile.TemporaryFile(mode="w+b") as stderr:
         process = subprocess.Popen(
-            command,
+            resolve_command(command, env),
             cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL,

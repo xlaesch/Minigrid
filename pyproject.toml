@@ -37,7 +37,8 @@ testing = [
     "matplotlib"
 ]
 wfc = ["networkx", "imageio>=2.31.1"]
-maze3d = ["mcp>=1.13,<2", "uvicorn>=0.31", "websockets>=14", "imageio[ffmpeg]>=2.31.1"]
+mazes = ["mcp>=1.13,<2", "uvicorn>=0.31", "websockets>=14", "imageio[ffmpeg]>=2.31.1"]
+maze3d = ["minigrid[mazes]"]
 
 [project.urls]
 Homepage = "https://farama.org"

@@ -7,28 +7,16 @@ from queue import Empty, Queue
 from time import monotonic
 from typing import Any, Callable, Iterable, Literal
 
-from minigrid.maze3d.clients import TOOL_NAME, ClientName, client_command
-from minigrid.maze3d.environment import Maze3D, MazeOutcome
-from minigrid.maze3d.native import native_claude_process, native_codex_process
-from minigrid.maze3d.transport import (
+from minigrid.mazes.clients import TOOL_NAME, ClientName, client_command
+from minigrid.mazes.maze import Maze, MazeOutcome
+from minigrid.mazes.native import native_claude_process, native_codex_process
+from minigrid.mazes.transport import (
     ClientExit,
     Events,
     MoveRequest,
     client_process,
     maze_server,
 )
-from minigrid.maze3d.viewer import MazeViewer
-
-PROMPT = """Navigate the 3D maze to the goal using the move tool. Call it one direction
-at a time and use each result before choosing the next move. Keep moving until
-the maze reports that the episode has ended. Coordinates are [x, y, z].
-East and west are +x and -x. South and north are +y and -y.
-Up and down are +z and -z. wall_distances gives the number of consecutive
-traversable cells in each direction. A distance of zero means a wall.
-A move attempts one step even if the distance is greater than one.
-A blocked move leaves you in place. After a terminal result, stop calling tools.
-Initial observation:
-"""
 
 Outcome = (
     MazeOutcome
@@ -52,8 +40,8 @@ class Episode:
     cached_input_tokens: int | None
     output_tokens: int | None
     detail: str | None
-    maze: str = "3d"
-    """The maze kind, such as 3d, 2d, or 2d-doors_keys2."""
+    maze: str = "2d"
+    """The maze kind, such as 2d, 3d, or 2d-doors_keys2."""
     extra: dict = field(default_factory=dict)
     """Counts specific to the maze's constraints."""
 
@@ -162,22 +150,20 @@ class ClientReport:
 def play(
     client: ClientName,
     model: str,
-    size: int,
-    seed: int,
+    maze: Maze,
     cwd: str,
     env: dict[str, str],
-    viewer: MazeViewer | None,
+    viewer: Any | None,
     audit: Callable[[dict], None] | None = None,
     *,
     native: bool = False,
     native_lifetime: ExitStack | None = None,
-    make_maze: Callable[[int, int], Any] | None = None,
 ) -> Episode:
-    """Play one episode. ``make_maze(size, seed)`` builds a maze other than the
-    3D cube; it must provide ``prompt()``, ``directions``, and ``move_report()``.
+    """Play one episode of ``maze`` with the client.
+
+    ``viewer`` is a live window with ``show(maze, model, status)`` and ``tick()``,
+    or None to run headless.
     """
-    maze = make_maze(size, seed) if make_maze is not None else Maze3D(size, seed)
-    directions = getattr(maze, "directions", None)
     events: Events = Queue()
     report = ClientReport()
     deadline = monotonic() + 120
@@ -185,23 +171,19 @@ def play(
         viewer.show(maze, model, "Waiting for model")
 
     try:
-        with maze_server(events, directions) as url:
-            if hasattr(maze, "prompt"):
-                prompt = maze.prompt()
-            else:
-                prompt = PROMPT + json.dumps(maze.observe())
+        with maze_server(events, maze.directions) as url:
+            prompt = maze.prompt()
             if audit is not None:
                 audit(
                     {
                         "type": "maze.episode_started",
                         "client": client,
                         "model": model,
-                        "size": size,
-                        "seed": seed,
-                        "maze": getattr(maze, "label", "3d"),
-                        "constraints": [
-                            c.spec for c in getattr(maze, "constraints", ())
-                        ],
+                        "size": maze.size,
+                        "seed": maze.seed,
+                        "dims": maze.dims,
+                        "maze": maze.label,
+                        "constraints": [c.spec for c in maze.constraints],
                         "prompt": prompt,
                     }
                 )
@@ -257,9 +239,8 @@ def play(
                             **maze.observe(),
                             "blocked": blocked,
                             "outcome": maze.outcome,
+                            **maze.move_report(),
                         }
-                        if hasattr(maze, "move_report"):
-                            observation.update(maze.move_report())
                         if audit is not None:
                             audit(
                                 {
@@ -294,8 +275,8 @@ def play(
     return Episode(
         client,
         model,
-        size,
-        seed,
+        maze.size,
+        maze.seed,
         outcome,
         maze.attempts,
         maze.wall_hits,
@@ -305,26 +286,20 @@ def play(
         usage.get("cached_input_tokens"),
         usage.get("output_tokens"),
         report.detail,
-        getattr(maze, "label", "3d"),
-        maze.extra_metrics() if hasattr(maze, "extra_metrics") else {},
+        maze.label,
+        maze.extra_metrics(),
     )
 
 
 def evaluate(
-    full: bool,
     run: Callable[[int, int], Episode],
     record: Callable[[Episode], None],
     summary: Callable[[int, int, int, float | None], None],
-    *,
-    sizes: Iterable[int] | None = None,
-    seeds: Callable[[int], Iterable[int]] | None = None,
+    sizes: Iterable[int],
+    seeds: Callable[[int], Iterable[int]],
 ) -> int:
-    """Play one episode, or with ``full`` five seeds per size until a size
-    has no solves. ``sizes`` and ``seeds(size)`` override the 3D defaults."""
-    if sizes is None:
-        sizes = range(5, 16) if full else (5,)
-    if seeds is None:
-        seeds = lambda _size: range(5) if full else (0,)  # noqa: E731
+    """Play ``seeds(size)`` for each size in turn, stopping after the first
+    size with no solves or the first run that fails outside the maze."""
     for size in sizes:
         efficiencies = []
         completed = 0

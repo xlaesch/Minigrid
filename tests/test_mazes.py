@@ -28,6 +28,7 @@ def play_events(maze: Maze, directions, recorder, extra_events=()):
             "model": "script",
             "size": maze.size,
             "seed": maze.seed,
+            "dims": maze.dims,
             "maze": maze.label,
             "constraints": [c.spec for c in maze.constraints],
             "prompt": maze.prompt(),
@@ -133,8 +134,8 @@ def test_doors_block_the_route_and_keys_need_a_detour(size, seed, n):
         assert pair.door in route_edges
         assert pair.key not in route
         assert pair.key in maze.region_before(pair.door)
-        assert isinstance(maze.grid.get(*maze.passage_cell(pair.door)), Door)
-        assert isinstance(maze.grid.get(*maze.cell(pair.key)), Key)
+        assert isinstance(maze.get(maze.passage_cell(pair.door)), Door)
+        assert isinstance(maze.get(maze.cell(pair.key)), Key)
     assert maze.shortest_path > plain.shortest_path
     again = Maze(size, seed, doors(n))
     assert again.constraints[0].pairs == rule.pairs
@@ -172,9 +173,9 @@ def test_door_and_key_rules():
         events += solved.last_events
     assert events == [f"picked up {pair.color} key", f"unlocked {pair.color} door"]
     assert solved.outcome == "goal" and solved.attempts == solved.shortest_path
-    door = solved.grid.get(*solved.passage_cell(pair.door))
+    door = solved.get(solved.passage_cell(pair.door))
     assert door.is_open and not door.is_locked
-    assert solved.grid.get(*solved.cell(pair.key)) is None
+    assert solved.get(solved.cell(pair.key)) is None
     assert solved.extra_metrics() == {"door_bumps": 0, "doors_opened": 1, "doors": 1}
 
 
@@ -245,9 +246,8 @@ def test_moved_key_in_the_layout_is_refused(tmp_path):
 
 
 def test_index_lists_2d_and_3d_runs_together(tmp_path):
-    from tests.test_maze3d_replay import record_episode
-
-    record_episode(tmp_path, size=3, seed=0)
+    cube = Maze(3, 0, dims=3)
+    play_events(cube, [d for d, _ in cube.optimal_moves], recorder_for(tmp_path))
     solution = [d for d, _ in Maze(6, 0).optimal_moves]
     play_events(Maze(6, 0), solution, recorder_for(tmp_path))
     with (tmp_path / "index.csv").open(encoding="utf-8") as stream:
@@ -276,7 +276,7 @@ def test_render_door_run_as_gif_png_and_compare(tmp_path):
     moves = len(MazeRun.load(first).moves)
     assert render.main([str(first.parent), "--format", "gif"]) == 0
     with Image.open(first.parent / "board.gif") as image:
-        assert image.size == render.BOARD_SIZE
+        assert image.size == render.DEFAULT_SIZES["board"]
         assert image.n_frames == moves + 1
     assert render.main([str(first.parent), "--format", "png", "--captions"]) == 0
     assert (first.parent / "board-captions.png").exists()
@@ -288,7 +288,10 @@ def test_render_door_run_as_gif_png_and_compare(tmp_path):
     )
     (made,) = (tmp_path / "comparisons").iterdir()
     with Image.open(made) as image:
-        assert image.size == (2 * render.BOARD_SIZE[0] + 6, render.BOARD_SIZE[1])
+        assert image.size == (
+            2 * render.DEFAULT_SIZES["board"][0] + 6,
+            render.DEFAULT_SIZES["board"][1],
+        )
     assert render.main([str(first.parent), "--check"]) == 0
 
 
@@ -325,7 +328,7 @@ print(json.dumps({"type": "result", "is_error": False, "usage": {"input_tokens":
 
 def test_runner_plays_a_door_maze_with_four_directions(monkeypatch, tmp_path):
     pytest.importorskip("mcp")
-    from minigrid.maze3d import runner
+    from minigrid.mazes import runner
 
     directions = blocked_first(Maze(8, 0, doors(1)))
     monkeypatch.setattr(
@@ -343,13 +346,11 @@ def test_runner_plays_a_door_maze_with_four_directions(monkeypatch, tmp_path):
     result = runner.play(
         "claude",
         "script",
-        8,
-        0,
+        Maze(8, 0, doors(1)),
         str(tmp_path),
         dict(os.environ),
         None,
         recorder,
-        make_maze=lambda s, n: Maze(s, n, doors(1)),
     )
     assert result.outcome == "goal", result.detail
     assert result.maze == "2d-doors_keys"
@@ -371,4 +372,25 @@ def test_cli_lists_constraints_and_skips_seeds_that_do_not_fit(capsys):
     for seed in seeds:
         Maze(6, seed, doors(2))
     with pytest.raises(SystemExit):
-        main(["--client", "claude", "--model", "x", "--constraint", "3d"])
+        main(["--client", "claude", "--model", "x", "--constraint", "lava"])
+
+
+def test_client_check_explains_how_to_fix_an_old_or_missing_client(monkeypatch):
+    from types import SimpleNamespace
+
+    from minigrid.mazes import clients
+
+    monkeypatch.setattr(clients.shutil, "which", lambda *a, **k: "/bin/claude")
+    monkeypatch.setattr(clients, "check_login", lambda *a: None)
+
+    def version(text):
+        return lambda *a, **k: SimpleNamespace(returncode=0, stdout=text, stderr="")
+
+    monkeypatch.setattr(clients.subprocess, "run", version("1.0.108 (Claude Code)"))
+    with pytest.raises(RuntimeError, match="1.0.108 .* too old.*npm i -g"):
+        clients.check_client("claude", {}, ".")
+    monkeypatch.setattr(clients.subprocess, "run", version("2.1.333 (Claude Code)"))
+    assert clients.check_client("claude", {}, ".") == "2.1.333"
+    monkeypatch.setattr(clients.shutil, "which", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="not installed"):
+        clients.check_client("codex", {}, ".")

@@ -9,9 +9,9 @@ from threading import Event, Thread
 from typing import Iterator
 from uuid import uuid4
 
-from minigrid.maze3d.clients import codex_options, isolated_codex_home
-from minigrid.maze3d.codex_server import codex_server
-from minigrid.maze3d.transport import ClientExit, Events
+from minigrid.mazes.clients import codex_options, isolated_codex_home
+from minigrid.mazes.codex_server import codex_server
+from minigrid.mazes.transport import ClientExit, Events
 
 
 def _open_terminal(

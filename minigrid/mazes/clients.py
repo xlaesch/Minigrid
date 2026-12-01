@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -11,7 +12,8 @@ from pathlib import Path
 from threading import Event, Thread
 from typing import Iterator, Literal
 
-from minigrid.maze3d.codex_server import codex_server
+from minigrid.mazes.codex_server import codex_server
+from minigrid.mazes.executables import resolve_command
 
 ClientName = Literal["codex", "claude"]
 TOOL_NAME = "mcp__maze__move"
@@ -47,6 +49,60 @@ def subscription_environment() -> dict[str, str]:
     return env
 
 
+MINIMUM_VERSIONS: dict[str, tuple[int, ...]] = {
+    "claude": (2, 1, 332),
+    "codex": (0, 172, 0),
+}
+INSTALL_HINTS = {
+    "claude": "npm i -g @anthropic-ai/claude-code",
+    "codex": "npm i -g @openai/codex",
+}
+
+
+def client_version(
+    client: ClientName, env: dict[str, str], cwd: str
+) -> tuple[int, ...]:
+    """The installed client's version, such as (2, 1, 333)."""
+    result = subprocess.run(
+        resolve_command([client, "--version"], env),
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", result.stdout + result.stderr)
+    if result.returncode or match is None:
+        raise RuntimeError(
+            f"Could not read the {client} version: {result.stderr.strip()}"
+        )
+    return tuple(int(part) for part in match.groups())
+
+
+def check_client(client: ClientName, env: dict[str, str], cwd: str) -> str:
+    """Check that the client is installed, recent enough, and signed in.
+
+    Returns the version text. Raises RuntimeError with the fix to run.
+    """
+    wanted = ".".join(map(str, MINIMUM_VERSIONS[client]))
+    if shutil.which(client, path=env.get("PATH")) is None:
+        raise RuntimeError(
+            f"{client} is not installed. Install it with `{INSTALL_HINTS[client]}` "
+            "and sign in with your subscription"
+        )
+    version = client_version(client, env, cwd)
+    found = ".".join(map(str, version))
+    if version < MINIMUM_VERSIONS[client]:
+        where = shutil.which(client, path=env.get("PATH"))
+        raise RuntimeError(
+            f"{client} {found} at {where} is too old; the benchmark needs {wanted} or "
+            f"later. Update it with `{INSTALL_HINTS[client]}`"
+        )
+    check_login(client, env, cwd)
+    return found
+
+
 def check_login(client: ClientName, env: dict[str, str], cwd: str) -> None:
     if shutil.which(client, path=env.get("PATH")) is None:
         raise RuntimeError(f"Install {client} and sign in with your subscription")
@@ -56,7 +112,7 @@ def check_login(client: ClientName, env: dict[str, str], cwd: str) -> None:
         else ["claude", "auth", "status"]
     )
     result = subprocess.run(
-        command,
+        resolve_command(command, env),
         env=env,
         cwd=cwd,
         capture_output=True,
@@ -82,7 +138,9 @@ def configure_codex_model(
 ) -> None:
     """Retain the subscription model while using Codex's direct-tool mode."""
     process = subprocess.run(
-        ["codex", "debug", "models", "-c", "features.remote_models=false"],
+        resolve_command(
+            ["codex", "debug", "models", "-c", "features.remote_models=false"], env
+        ),
         env=env,
         cwd=cwd,
         capture_output=True,
@@ -317,7 +375,7 @@ def verify_codex_tools(
                 )
                 command[-2:-2] = provider_options
                 subprocess.run(
-                    command,
+                    resolve_command(command, probe_env),
                     env=probe_env,
                     cwd=cwd,
                     capture_output=True,

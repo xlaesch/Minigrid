@@ -8,20 +8,22 @@ from __future__ import annotations
 
 import pygame
 
-from minigrid.maze3d.floors import OLD_HIT, OPTIMAL, ReplayFrame, outcome_label
-from minigrid.maze3d.viewer import (
+from minigrid.mazes.frames import ReplayFrame, outcome_label
+from minigrid.mazes.maze import Edge, Maze, Position
+from minigrid.mazes.palette import (
     AGENT,
     BACKGROUND,
     FLOOR,
     GOAL,
     MUTED,
+    OLD_HIT,
+    OPTIMAL,
     PANEL,
     START,
     TEXT,
     TRAIL,
     WALL_HIT,
 )
-from minigrid.mazes.maze import Edge, Maze, Position
 
 SIDE_WIDTH = 300
 
