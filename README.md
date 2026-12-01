@@ -119,7 +119,7 @@ five seeds at every standard size.
 | 2D, plain | `python -m minigrid.mazes --client claude --model sonnet` | Baseline navigation from local wall distances | 8×8, seed 0, 44 moves | Yes: Sonnet solved it in 48 attempts |
 | 2D, one locked door | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys` | Planning a detour to fetch a key before the door | 8×8, seed 0, 46 moves | Yes: Sonnet solved it in 48 attempts, no door bumps |
 | 2D, several locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2` (up to `=6`) | Ordering several fetches while holding one key at a time | 8×8, seed 0, 54 moves with 2 doors | Not yet |
-| 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Not yet |
+| 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Haiku at 32×32 (246 moves) stopped after 2 moves to report progress, recorded as `tool_protocol_error`. Not yet tried with Sonnet |
 | 2D large, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint doors_keys` (or `=2` and up) | Key detours that are far apart in a big maze | 40×40, seed 0, 634 moves; with 2 doors, 600 moves | Not yet |
 | 3D cube, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 3d` | Keeping track of position across floors | 5×5×5, seed 0, 68 moves | Yes: Sonnet solved it in 69 attempts |
 | 3D cube, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 3d --constraint doors_keys` (or `=2` and up) | Both: floors and key detours | 5×5×5, seed 0, 70 moves; with 2 doors, seed 1 (seed 0 cannot hold them), 90 moves | Not yet |
@@ -192,7 +192,8 @@ root or pass `--runs`. Videos are not made automatically; see
 [Replaying runs as video](#replaying-runs-as-video).
 
 Episode folders are named `<UTC start time>-<maze>-size<N>-seed<S>`, where the
-maze is `2d`, `3d`, or either with constraints, such as `3d-doors_keys2`.
+maze is `2d`, `2d-large`, `3d`, or any of them with constraints, such as
+`3d-doors_keys2` or `2d-large-doors_keys1`.
 `index.csv` lists the maze, constraints, outcome, attempts, optimal moves, wall
 hits, reversals, efficiency, constraint metrics (such as door bumps), duration,
 and tokens for every run.
