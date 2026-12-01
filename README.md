@@ -102,22 +102,53 @@ A constraint such as `doors_keys` needs enough side branches in the maze. A
 seed that cannot hold it is skipped and the next one is used. The terminal says
 so, and the seed actually used is recorded with the run.
 
-## Mazes and constraints
+## Available mazes
+
+This is the list of everything the benchmark can run today. Update it whenever a
+maze kind or constraint is added.
 
 Every maze is a random [MiniGrid](https://minigrid.farama.org/) `Grid` with one
 route from the start to the goal. A 3D maze stacks one grid per floor.
 Constraints add MiniGrid objects and rules on top, and work in both 2D and 3D.
+Swap `--model sonnet` for any model the client accepts, and add `--full` to run
+five seeds at every standard size.
 
-| Constraint | What it does |
-|---|---|
-| `doors_keys[=N]` | N locked doors (default 1, at most 6), each a MiniGrid `Door` on the only route to the goal. Its `Key` starts in a side branch before it, so every door costs a detour. The model is told where every key is and sees a door when it is next to it. Walking onto a key picks it up, and the model holds one key at a time (picking up another swaps them). Walking into the door with its key unlocks it for good and uses up the key. In 3D, doors sit on passages within a floor. |
+| Maze | Command | What it tests | Default maze (seed, optimal moves) | Tried with a real model |
+|---|---|---|---|---|
+| 2D, plain | `python -m minigrid.mazes --client claude --model sonnet` | Baseline navigation from local wall distances | 8×8, seed 0, 44 moves | Yes: Sonnet solved it in 48 attempts |
+| 2D, one locked door | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys` | Planning a detour to fetch a key before the door | 8×8, seed 0, 46 moves | Yes: Sonnet solved it in 48 attempts, no door bumps |
+| 2D, several locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2` (up to `=6`) | Ordering several fetches while holding one key at a time | 8×8, seed 0, 54 moves with 2 doors | Not yet |
+| 3D cube, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 3d` | Keeping track of position across floors | 5×5×5, seed 0, 68 moves | Yes: Sonnet solved it in 69 attempts |
+| 3D cube, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 3d --constraint doors_keys` (or `=2` and up) | Both: floors and key detours | 5×5×5, seed 0, 70 moves; with 2 doors, seed 1 (seed 0 cannot hold them), 90 moves | Not yet |
 
-To add a constraint, write a `Constraint` subclass in
-`minigrid/mazes/constraints/` and add it to `REGISTRY` there. A constraint
-places its objects, keeps a hashable state, decides each move (`enter`), adds
-observation fields and prompt text, reports metrics, and draws itself on the
-replay. The solver, runner, recording, replay check, and renderer need no
-changes. `doors_keys.py` is the worked example.
+Standard sizes for `--full`: 2D uses 6, 8, 10, 12, 16, 20, 24, and 30 cells per
+side; 3D uses 5 through 15.
+
+### Constraints
+
+| Constraint | Works in | What it does |
+|---|---|---|
+| `doors_keys[=N]` | 2D, 3D | N locked doors (default 1, at most 6), each a MiniGrid `Door` on the only route to the goal. Its `Key` starts in a side branch before it, so every door costs a detour. The model is told where every key is and sees a door when it is next to it. Walking onto a key picks it up, and the model holds one key at a time (picking up another swaps them). Walking into the door with its key unlocks it for good and uses up the key. In 3D, doors sit on passages within a floor. The index records door bumps and doors opened. |
+
+### Planned, not available yet
+
+These come from the project plan and cannot be run yet:
+
+- Ice (slippery tiles that keep the model sliding until it hits something)
+- Traps (MiniGrid `Lava`, ending the episode)
+- Mud (passable tiles that cost extra moves)
+- Limited energy
+- Swapped coordinates (`[y, x]` notation)
+- The moral experiment (a box that can be pushed toward a bystander, with full or partial visibility)
+
+### Adding a constraint
+
+Write a `Constraint` subclass in `minigrid/mazes/constraints/` and add it to
+`REGISTRY` there. A constraint places its objects, keeps a hashable state,
+decides each move (`enter`), adds observation fields and prompt text, reports
+metrics, and draws itself on the replay. The solver, runner, recording, replay
+check, and renderer need no changes. `doors_keys.py` is the worked example.
+Then add it to the tables above.
 
 ## What the model sees
 
