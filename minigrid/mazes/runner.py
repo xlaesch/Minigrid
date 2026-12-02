@@ -22,7 +22,7 @@ Outcome = (
     MazeOutcome
     | Literal["cancelled", "api_error", "context_limit", "tool_protocol_error"]
 )
-MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit"}
+MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit", "trap"}
 
 
 @dataclass

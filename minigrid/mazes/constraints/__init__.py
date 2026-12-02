@@ -10,10 +10,13 @@ from __future__ import annotations
 from minigrid.mazes.constraints.base import Constraint, Entry
 from minigrid.mazes.constraints.doors_keys import DoorsKeys
 from minigrid.mazes.constraints.ice import Ice
+from minigrid.mazes.constraints.traps import Traps
+from minigrid.mazes.maze import check_combination
 
 REGISTRY: dict[str, type[Constraint]] = {
     DoorsKeys.name: DoorsKeys,
     Ice.name: Ice,
+    Traps.name: Traps,
 }
 
 
@@ -34,6 +37,7 @@ def parse(specs: list[str] | str | None) -> list[Constraint]:
                 known = ", ".join(sorted(REGISTRY))
                 raise ValueError(f"Unknown constraint {name!r}. Known: {known}")
             built.append(REGISTRY[name](option or None))
+    check_combination(built)
     return built
 
 

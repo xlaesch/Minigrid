@@ -31,7 +31,7 @@ from minigrid.mazes.maze import Maze
 
 VERSION = 2
 """Version 1 files are 2D runs from before 3D joined the format; they still load."""
-MAZE_OUTCOMES = frozenset({"goal", "visit_limit", "move_limit"})
+MAZE_OUTCOMES = frozenset({"goal", "visit_limit", "move_limit", "trap"})
 MessageKind = Literal["text", "reasoning"]
 
 

@@ -38,12 +38,16 @@ class Entry:
     events: list[str] = field(default_factory=list)
     blocked_by: str | None = None
     extra_cost: int = 0
+    outcome: str | None = None
+    """End the episode with this outcome when the move enters the cell (``trap``)."""
 
 
 class Constraint:
     name: ClassVar[str]
     summary: ClassVar[str]
     """One line for --help and the README."""
+    adds_loops: ClassVar[bool] = False
+    """Whether ``place`` opens extra passages; such a constraint runs alone."""
 
     def __init__(self, option: str | None = None):
         self.option = option

@@ -3,8 +3,11 @@
 Each floor is one MiniGrid ``Grid`` at double resolution. Cells sit on odd
 coordinates and the grid cell between two neighboring cells is either a
 ``Wall`` or open. A 3D maze stacks ``size`` floors and keeps a set of open
-passages between them. Constraints add their own MiniGrid objects (doors, keys,
-floor tiles) and their own movement rules.
+passages between them. A carved maze has exactly one route between any two
+cells; a constraint may open extra passages while placing its objects, which
+makes loops (traps do). Recorded mazes store every passage, loops included. Constraints
+add their own MiniGrid objects (doors, keys, floor tiles, lava) and their own
+movement rules.
 
 Every move goes through ``Maze.step``, and the solver searches with the same
 function, so the optimal path always follows the rules the model plays by.
@@ -29,7 +32,7 @@ if TYPE_CHECKING:
 Position = tuple[int, ...]
 """(x, y) in a 2D maze, (x, y, z) in a 3D one."""
 Direction = Literal["north", "south", "east", "west", "up", "down"]
-MazeOutcome = Literal["goal", "visit_limit", "move_limit"]
+MazeOutcome = Literal["goal", "visit_limit", "move_limit", "trap"]
 Edge = tuple
 """A passage, named from its lower end: (*position, "east" | "south" | "up")."""
 Location = tuple[int, int, int]
@@ -82,6 +85,21 @@ class PlacementError(ValueError):
     """A constraint cannot be laid out in this maze. Try another seed."""
 
 
+def check_combination(constraints: Sequence[Constraint]) -> None:
+    """Refuse a constraint that adds loops next to any other constraint.
+
+    Door and ice mazes keep a single route, so a loop-making constraint (traps)
+    runs on its own.
+    """
+    loops = [c.name for c in constraints if c.adds_loops]
+    if loops and len(constraints) > 1:
+        others = ", ".join(c.name for c in constraints if c.name != loops[0])
+        raise ValueError(
+            f"{loops[0]} cannot be combined with {others}: "
+            f"{loops[0]} mazes have loops, the others keep a single route"
+        )
+
+
 @dataclass
 class Step:
     """The result of one move under every active constraint."""
@@ -93,6 +111,8 @@ class Step:
     cost: int = 1
     path: list[Position] = field(default_factory=list)
     """Every cell entered, ending with the destination (more than one on a slide)."""
+    outcome: str | None = None
+    """An outcome that entering the destination forces, such as ``trap``."""
 
 
 class Maze:
@@ -120,6 +140,7 @@ class Maze:
         names = [constraint.name for constraint in constraints]
         if len(set(names)) != len(names):
             raise ValueError("Each constraint can be used once")
+        check_combination(constraints)
         self.size = size
         self.seed = seed
         self.dims = dims
@@ -352,6 +373,7 @@ class Maze:
             entered = list(updated)
             new_events: list[str] = []
             extra = 0
+            ends: str | None = None
             if other is not None:
                 for index, constraint in enumerate(self.constraints):
                     entry = constraint.enter(
@@ -363,6 +385,7 @@ class Maze:
                     entered[index] = entry.state
                     new_events += entry.events
                     extra += entry.extra_cost
+                    ends = ends or entry.outcome
             if blocked_by is not None:
                 if not path:
                     return Step(None, states, blocked_by=blocked_by)
@@ -372,6 +395,8 @@ class Maze:
             events += new_events
             cost += extra
             path.append(current)
+            if ends is not None:
+                break
             if not any(
                 constraint.slides(self, current, direction, state)
                 for constraint, state in zip(self.constraints, updated)
@@ -380,7 +405,7 @@ class Maze:
         if len(path) > 1:
             cells = len(path) - 1
             events.append(f"slid {cells} more cell{'s' if cells > 1 else ''} {direction}")
-        return Step(current, updated, events, None, cost, path)
+        return Step(current, updated, events, None, cost, path, ends)
 
     def passage(self, position: Position, direction: Direction) -> Position | None:
         """Where a move from ``position`` would lead now, or None if blocked."""
@@ -406,8 +431,8 @@ class Maze:
                 return moves[::-1]
             for direction in self.directions:
                 result = self.step(position, states, direction)
-                if result.destination is None:
-                    continue
+                if result.destination is None or result.outcome is not None:
+                    continue  # blocked, or a move that ends the episode (a trap)
                 after = (result.destination, result.states)
                 total = cost + result.cost
                 if total < best.get(after, total + 1):
@@ -496,7 +521,9 @@ class Maze:
             self.position = result.destination
             self._visits[result.destination] += 1
 
-        if self.position == self.goal:
+        if result.outcome is not None:
+            self.outcome = result.outcome
+        elif self.position == self.goal:
             self.outcome = "goal"
         elif self._visits[self.position] >= VISIT_LIMIT:
             self.outcome = "visit_limit"
