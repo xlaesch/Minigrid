@@ -91,6 +91,8 @@ python -m minigrid.mazes --list-constraints
 ### Running the suite on several models
 
 `minigrid.mazes.suite` runs a fixed set of nine mazes on several models in parallel.
+[RUN_SUITE.md](RUN_SUITE.md) gives step-by-step instructions to hand to a coding
+agent running it.
 Each model gets its own stream, which plays its mazes one after another.
 
 ```console
