@@ -23,6 +23,8 @@ Outcome = (
     | Literal["cancelled", "api_error", "context_limit", "tool_protocol_error"]
 )
 MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit", "trap"}
+CALLS_AFTER_END = 3
+"""Move calls answered after the episode ends before the session is closed."""
 
 
 @dataclass
@@ -167,6 +169,7 @@ def play(
     events: Events = Queue()
     report = ClientReport()
     deadline = monotonic() + 120
+    calls_after_end = 0
     if viewer is not None:
         viewer.show(maze, model, "Waiting for model")
 
@@ -228,7 +231,8 @@ def play(
                         if not event.result.set_running_or_notify_cancel():
                             continue
                         blocked = False
-                        if maze.outcome is None:
+                        ended = maze.outcome is not None
+                        if not ended:
                             blocked = not maze.move(event.direction)
                             if viewer is not None:
                                 status = maze.outcome or "Waiting for model"
@@ -242,6 +246,13 @@ def play(
                             "outcome": maze.outcome,
                             **maze.move_report(),
                         }
+                        if ended:
+                            calls_after_end += 1
+                            observation["episode_ended"] = True
+                            observation["message"] = (
+                                f"The episode has already ended ({maze.outcome}). "
+                                "Stop calling move."
+                            )
                         if audit is not None:
                             audit(
                                 {
@@ -252,6 +263,13 @@ def play(
                                 }
                             )
                         event.result.set_result(observation)
+                        if calls_after_end >= CALLS_AFTER_END:
+                            # The model will not stop; the outcome is already decided.
+                            report.detail = (
+                                f"Session closed after {calls_after_end} move calls "
+                                "made after the episode ended"
+                            )
+                            break
                     else:
                         if audit is not None:
                             audit(event)

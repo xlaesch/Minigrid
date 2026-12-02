@@ -270,6 +270,7 @@ class MazeRecorder:
         self._draft: MazeRun | None = None
         self._events: list[dict] = []
         self._t0 = 0.0
+        self._after_end = 0
 
     def __call__(self, event: dict) -> Path | None:
         kind = event.get("type")
@@ -282,6 +283,7 @@ class MazeRecorder:
                 kind=event.get("kind"),
             )
             self._t0 = self._clock()
+            self._after_end = 0
             self._events = [{"t": 0.0, **event}]
             self._draft = MazeRun(
                 client=event["client"],
@@ -298,6 +300,11 @@ class MazeRecorder:
         now = round(self._clock() - self._t0, 3)
         self._events.append({"t": now, **event})
         if kind == "maze.move":
+            if draft.moves and draft.moves[-1].outcome is not None:
+                # The model kept calling move after the episode ended. The maze
+                # ignored those calls, so they are counted, not replayed.
+                self._after_end += 1
+                return None
             observation = {
                 k: v
                 for k, v in event.items()
@@ -323,6 +330,8 @@ class MazeRecorder:
                     "output_tokens",
                 )
             }
+            if self._after_end:
+                draft.metrics["moves_after_end"] = self._after_end
             return self._write(draft)
         else:
             for message_kind, text in message_texts(event):

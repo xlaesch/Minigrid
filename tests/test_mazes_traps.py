@@ -176,3 +176,102 @@ def test_traps_work_in_3d_and_large_mazes():
     large = Maze(40, 0, traps(), kind="2d-large")
     assert large.label == "2d-large-traps"
     assert bfs_avoiding(large, trap_cells(large)) == large.shortest_path
+
+
+def test_moves_after_the_episode_ends_are_counted_not_replayed(tmp_path):
+    maze = Maze(12, 0, traps())
+    walk = moves_into_a_trap(maze)
+    recorder = recorder_for(tmp_path)
+    finished = {}
+
+    def keep_calling(event):
+        # After the trap, the model keeps calling move; the runner answers each
+        # call with the final observation and the same attempt number.
+        if event["type"] == "maze.episode_finished" and not finished:
+            finished["done"] = True
+            for direction in ("south", "south", "west"):
+                recorder(
+                    {
+                        "type": "maze.move",
+                        "attempt": maze.attempts,
+                        "direction": direction,
+                        **maze.observe(),
+                        "blocked": False,
+                        "outcome": maze.outcome,
+                        **maze.move_report(),
+                    }
+                )
+        return recorder(event)
+
+    path = play_events(maze, walk, keep_calling)
+    record = MazeRun.load(path)
+    assert len(record.moves) == len(walk)
+    assert record.metrics["moves_after_end"] == 3
+    assert verify(record).maze_outcome == "trap"
+    events = (path.parent / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    assert sum('"maze.move"' in line for line in events) == len(walk) + 3
+
+
+KEEPS_CALLING_CLIENT = """
+import asyncio, json, sys
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url, directions = sys.argv[1:]
+print(json.dumps({"type": "system", "subtype": "init", "tools": ["mcp__maze__move"]}), flush=True)
+
+async def main():
+    async with streamable_http_client(url) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            for direction in json.loads(directions) + ["south"] * 20:
+                print(json.dumps({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "name": "mcp__maze__move", "input": {"direction": direction}}
+                ]}}), flush=True)
+                await session.call_tool("move", {"direction": direction})
+
+asyncio.run(main())
+"""
+
+
+def test_runner_closes_a_session_that_keeps_moving_after_a_trap(monkeypatch, tmp_path):
+    import os
+    import sys
+
+    pytest.importorskip("mcp")
+    from minigrid.mazes import runner
+    from minigrid.mazes.recording import MazeRecorder
+
+    walk = moves_into_a_trap(Maze(12, 0, traps()))
+    monkeypatch.setattr(
+        runner,
+        "client_command",
+        lambda _client, _model, url, _prompt, _cwd, **_: [
+            sys.executable,
+            "-c",
+            KEEPS_CALLING_CLIENT,
+            url,
+            json.dumps(walk),
+        ],
+    )
+    seen = []
+    recorder = MazeRecorder(tmp_path / "runs")
+
+    def audit(event):
+        seen.append(event)
+        return recorder(event)
+
+    result = runner.play(
+        "claude", "script", Maze(12, 0, traps()), str(tmp_path), dict(os.environ), None, audit
+    )
+    assert result.outcome == "trap"
+    assert result.attempts == len(walk)
+    assert "Session closed after 3 move calls" in result.detail
+    late = [e for e in seen if e.get("type") == "maze.move" and e.get("episode_ended")]
+    assert len(late) == runner.CALLS_AFTER_END
+    assert "Stop calling move" in late[0]["message"]
+    path = recorder({"type": "maze.episode_finished", **json.loads(result.to_json())})
+    record = MazeRun.load(path)
+    assert len(record.moves) == len(walk)
+    assert record.metrics["moves_after_end"] == runner.CALLS_AFTER_END
+    assert verify(record).maze_outcome == "trap"
