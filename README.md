@@ -88,6 +88,41 @@ python -m minigrid.mazes --list-constraints
 
 `python -m minigrid.maze3d` still works and is the same as `--maze 3d`.
 
+### Running the suite on several models
+
+`minigrid.mazes.suite` runs a fixed set of nine mazes on several models in parallel.
+Each model gets its own stream, which plays its mazes one after another.
+
+```console
+python -m minigrid.mazes.suite --check                       # check the seeds and list the runs
+python -m minigrid.mazes.suite                               # Opus, Sonnet, and Haiku 5.5
+python -m minigrid.mazes.suite --model claude:claude-opus-5-5 --model codex:<model id>
+python -m minigrid.mazes.suite --resume                      # after a failure: play only what is missing
+```
+
+| Maze | Size | Constraints | Pass 1 seeds | Pass 2 seed | Optimal moves |
+|---|---|---|---|---|---|
+| 2D plain | 8×8 | none | 0, 1 | 2 | 44 / 38 / 20 |
+| 2D doors | 8×8 | `doors_keys` | 0, 1 | 2 | 46 / 42 / 22 |
+| 2D traps | 10×10 | `traps=6` | 4, 33 | 24 | 62 / 66 / 60 |
+| 2D ice and doors | 8×8 | `ice,doors_keys` | 1, 3 | 2 | 41 / 47 / 18 |
+| 2D two doors | 10×10 | `doors_keys=2` | 7, 15 | 1 | 60 / 52 / 72 |
+| 3D plain | 5×5×5 | none | 0, 2 | 1 | 68 / 50 / 84 |
+| 3D doors | 4×4×4 | `doors_keys` | 0, 1 | 2 | 39 / 47 / 39 |
+| 3D traps | 4×4×4 | `traps` | 0, 2 | 5 | 53 / 43 / 45 |
+| 3D heavy ice and doors | 4×4×4 | `ice=30,doors_keys` | 1, 2 | 0 | 43 / 60 / 38 |
+
+Pass 1 plays the first two seeds of every maze for every model. Pass 2 plays the
+third seed, and starts only if every pass 1 run ended inside the maze: solved,
+or failed by a trap or a limit. A run that fails outside the maze, such as a
+client error, a usage limit, or Ctrl+C, stops that model's stream, and the
+others carry on. The suite then stops before pass 2, and `--resume` plays only
+the runs still missing. `--pass 1` or `--pass 2` plays one pass, and
+`--per-client N` limits how many runs share one subscription at once. Runs are
+saved to `runs/` as usual, and the index is rebuilt at the end. The suite also
+keeps `runs/suite/log.jsonl`, one line per run, and each run's console output
+in `runs/suite/logs/`.
+
 ### Seeds
 
 Mazes are random but reproducible: the same seed and size always give the same
