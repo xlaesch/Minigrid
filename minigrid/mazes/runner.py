@@ -23,6 +23,8 @@ Outcome = (
     | Literal["cancelled", "api_error", "context_limit", "tool_protocol_error"]
 )
 MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit", "trap"}
+PARALLEL_WAIT = 1.0
+"""Seconds a move request waits for the client message that made it."""
 CALLS_AFTER_END = 3
 """Move calls answered after the episode ends before the session is closed."""
 
@@ -77,6 +79,19 @@ class ClientReport:
     usage: dict | None = None
     outcome: Outcome | None = None
     detail: str | None = None
+    seen_messages: set[str] = field(default_factory=set)
+    calls: list[tuple[str, bool]] = field(default_factory=list)
+    """Move calls the client has made but the maze has not yet matched, as
+    (direction, parallel). A call is parallel when its API message already made
+    another call, so the model sent it before it could read the first result."""
+
+    def take_call(self, direction: str) -> bool | None:
+        """Match a move request to its call; None while the call is not yet seen."""
+        for index, (called, parallel) in enumerate(self.calls):
+            if called == direction:
+                del self.calls[index]
+                return parallel
+        return None
 
     def fail(self, outcome: Outcome, detail: str) -> None:
         self.outcome = outcome
@@ -128,6 +143,14 @@ class ClientReport:
                 for item in event.get("message", {}).get("content", [])
                 if item.get("type") == "tool_use"
             ]
+            message_id = event.get("message", {}).get("id")
+            for item in event.get("message", {}).get("content", []):
+                if item.get("type") == "tool_use" and item.get("name") == TOOL_NAME:
+                    direction = (item.get("input") or {}).get("direction")
+                    parallel = message_id is not None and message_id in self.seen_messages
+                    self.calls.append((direction, parallel))
+                    if message_id is not None:
+                        self.seen_messages.add(message_id)
             if any(tool != TOOL_NAME for tool in tools) or len(tools) > 1:
                 self.fail("tool_protocol_error", "Expected one maze tool call per turn")
         elif kind == "result":
@@ -170,6 +193,7 @@ def play(
     report = ClientReport()
     deadline = monotonic() + 120
     calls_after_end = 0
+    waiting: list[tuple[MoveRequest, float]] = []
     if viewer is not None:
         viewer.show(maze, model, "Waiting for model")
 
@@ -218,7 +242,7 @@ def play(
                     try:
                         event = events.get(timeout=0.01 if viewer is not None else 0.1)
                     except Empty:
-                        continue
+                        event = None
 
                     if isinstance(event, ClientExit):
                         if event.returncode:
@@ -227,13 +251,59 @@ def play(
                             )
                             report.fail(_failure(message), message)
                         break
-                    if isinstance(event, MoveRequest):
-                        if not event.result.set_running_or_notify_cancel():
+                    if event is None:
+                        pass
+                    elif isinstance(event, MoveRequest):
+                        if event.result.set_running_or_notify_cancel():
+                            waiting.append((event, monotonic()))
+                    else:
+                        if audit is not None:
+                            audit(event)
+                        report.accept_event(client, event)
+
+                    stop = False
+                    for request, since in list(waiting):
+                        # Claude Code can send several calls in one turn. The
+                        # first is a real move; the rest were sent before the
+                        # model read its result, so they are refused, not played.
+                        parallel = (
+                            report.take_call(request.direction)
+                            if client == "claude"
+                            else False
+                        )
+                        if parallel is None:
+                            if monotonic() - since < PARALLEL_WAIT:
+                                continue
+                            parallel = False
+                        waiting.remove((request, since))
+                        if parallel:
+                            observation = {
+                                **maze.observe(),
+                                "blocked": False,
+                                "outcome": maze.outcome,
+                                "events": [],
+                                "blocked_by": None,
+                                "refused": True,
+                                "message": (
+                                    "Not made: you sent more than one move in a "
+                                    "turn. Make one move, read the result, then "
+                                    "decide the next."
+                                ),
+                            }
+                            if audit is not None:
+                                audit(
+                                    {
+                                        "type": "maze.move_refused",
+                                        "direction": request.direction,
+                                        **observation,
+                                    }
+                                )
+                            request.result.set_result(observation)
                             continue
                         blocked = False
                         ended = maze.outcome is not None
                         if not ended:
-                            blocked = not maze.move(event.direction)
+                            blocked = not maze.move(request.direction)
                             if viewer is not None:
                                 status = maze.outcome or "Waiting for model"
                                 viewer.show(
@@ -258,22 +328,21 @@ def play(
                                 {
                                     "type": "maze.move",
                                     "attempt": maze.attempts,
-                                    "direction": event.direction,
+                                    "direction": request.direction,
                                     **observation,
                                 }
                             )
-                        event.result.set_result(observation)
+                        request.result.set_result(observation)
                         if calls_after_end >= CALLS_AFTER_END:
                             # The model will not stop; the outcome is already decided.
                             report.detail = (
                                 f"Session closed after {calls_after_end} move calls "
                                 "made after the episode ended"
                             )
+                            stop = True
                             break
-                    else:
-                        if audit is not None:
-                            audit(event)
-                        report.accept_event(client, event)
+                    if stop:
+                        break
     except KeyboardInterrupt:
         if maze.outcome is None:
             report.fail("cancelled", "Interrupted")

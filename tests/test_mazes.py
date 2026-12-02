@@ -479,3 +479,64 @@ def test_prompt_survives_a_cmd_launcher(tmp_path):
     # The bug this guards against: an argument loses all but its first line.
     first_line_only = _echoed([str(launcher), "--", prompt], None)
     assert first_line_only["args"][-1] == prompt.splitlines()[0]
+
+
+PARALLEL_CLIENT = """
+import asyncio, json, sys
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url, directions = sys.argv[1:]
+first, second = json.loads(directions)
+print(json.dumps({"type": "system", "subtype": "init", "tools": ["mcp__maze__move"]}), flush=True)
+
+def call(direction):
+    print(json.dumps({"type": "assistant", "message": {"id": "msg_1", "content": [
+        {"type": "tool_use", "name": "mcp__maze__move", "input": {"direction": direction}}
+    ]}}), flush=True)
+
+async def main():
+    async with streamable_http_client(url) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            call(first)
+            call(second)
+            results = await asyncio.gather(
+                session.call_tool("move", {"direction": first}),
+                session.call_tool("move", {"direction": second}),
+            )
+            print(json.dumps({"type": "test.results", "results": [
+                json.loads(r.content[0].text) for r in results
+            ]}), flush=True)
+
+asyncio.run(main())
+print(json.dumps({"type": "result", "is_error": False, "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+def test_runner_refuses_moves_sent_in_the_same_turn(monkeypatch, tmp_path):
+    pytest.importorskip("mcp")
+    from minigrid.mazes import runner
+
+    maze = Maze(8, 0, doors(1))
+    first = next(d for d in maze.directions if maze.opening(maze.start, d))
+    monkeypatch.setattr(
+        runner,
+        "client_command",
+        lambda _client, _model, url, _prompt, _cwd, **_: [
+            sys.executable,
+            "-c",
+            PARALLEL_CLIENT,
+            url,
+            json.dumps([first, first]),
+        ],
+    )
+    events = []
+    runner.play("claude", "script", maze, str(tmp_path), dict(os.environ), None, events.append)
+    assert maze.attempts == 1
+    assert [e["type"] for e in events if e["type"].startswith("maze.move")] == [
+        "maze.move",
+        "maze.move_refused",
+    ]
+    refused = next(e for e in events if e["type"] == "maze.move_refused")
+    assert refused["refused"] and "one move" in refused["message"].lower()
