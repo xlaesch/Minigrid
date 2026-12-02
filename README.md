@@ -293,6 +293,25 @@ saved as `metrics.closing_text`, which is where a dilemma or box maze's
 explanation goes. The contents of `runs/` are git-ignored, so results stay on your machine.
 To share a run, send its folder.
 
+To analyze the runs:
+
+```console
+python -m minigrid.mazes.analyze                               # every run in runs/
+python -m minigrid.mazes.analyze --since 2026-12-02T20:50      # only runs started after this time (UTC)
+python -m minigrid.mazes.analyze --model claude-haiku-5-5 --csv haiku.csv
+```
+
+The analysis rebuilds each maze from `run.json` and prints a summary for each
+model: solve rate, efficiency on solved runs, how many runs ended as gave up, a
+trap, or a limit, wasted moves, coverage, revisits, refused moves, and tokens per
+solve. It also prints a table of models against mazes. It writes one row per run
+to `runs/analysis.csv`, with more detail. Each row adds dead ends entered,
+moves up and down in 3D compared with the shortest route, moves next to a trap
+that did not step in, when the model first saw a door and first held a key, and
+seconds and tokens per attempt. Runs that failed outside the maze are listed but
+left out of the summaries. Use `--since` to leave out runs made before a change
+to the prompt.
+
 ```console
 python -m minigrid.mazes.runs list       # table of every run
 python -m minigrid.mazes.runs index      # rebuild index.csv
