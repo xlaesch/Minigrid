@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sys
 
-from minigrid.maze3d.clients import ClientName
+from minigrid.mazes.clients import ClientName
 
 
 def print_audit(client: ClientName, event: dict, *, raw: bool = False) -> None:
@@ -17,14 +17,16 @@ def print_audit(client: ClientName, event: dict, *, raw: bool = False) -> None:
         line = f"Prompt sent to {event['model']}\n{event['prompt']}"
         prefix = "maze"
     elif kind == "maze.move":
-        x, y, z = event["position"]
-        result = "wall" if event["blocked"] else "moved"
+        position = event["position"]
+        result = (event.get("blocked_by") or "wall") if event["blocked"] else "moved"
         if event["outcome"] == "goal":
             result = "goal reached"
-        line = (
-            f"#{event['attempt']:03} {event['direction']:<5} → "
-            f"({x}, {y}, {z})  level {z + 1}  ·  {result}"
-        )
+        for happened in event.get("events") or []:
+            result += f", {happened}"
+        where = "(" + ", ".join(str(c) for c in position) + ")"
+        if len(position) == 3:
+            where += f"  level {position[2] + 1}"
+        line = f"#{event['attempt']:03} {event['direction']:<5} → {where}  ·  {result}"
         prefix = "maze"
     else:
         line = _client_line(client, event)

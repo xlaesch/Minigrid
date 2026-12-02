@@ -13,12 +13,13 @@ from dataclasses import dataclass
 from queue import Queue
 from threading import Thread
 from time import monotonic, sleep
-from typing import Iterator
+from typing import Iterator, Literal, Sequence
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
 
-from minigrid.maze3d.environment import Direction
+from minigrid.mazes.executables import resolve_command
+from minigrid.mazes.maze import Direction
 
 
 @dataclass
@@ -37,7 +38,8 @@ Events = Queue[MoveRequest | ClientExit | dict]
 
 
 @contextmanager
-def maze_server(events: Events) -> Iterator[str]:
+def maze_server(events: Events, directions: Sequence[str]) -> Iterator[str]:
+    """Serve the move tool, accepting exactly ``directions`` (the maze's own)."""
     path = f"/{secrets.token_urlsafe(24)}/mcp"
     mcp = FastMCP(
         "maze",
@@ -47,13 +49,17 @@ def maze_server(events: Events) -> Iterator[str]:
         streamable_http_path=path,
     )
 
-    @mcp.tool(structured_output=False)
     async def move(direction: Direction) -> str:
         """Attempt one step in the given direction and observe the result."""
         result: Future[dict] = Future()
         events.put(MoveRequest(direction, result))
         observation = await asyncio.wrap_future(result)
         return json.dumps(observation, separators=(",", ":"))
+
+    allowed = tuple(directions)
+    # The tool schema lists exactly the directions this maze accepts.
+    move.__annotations__ = {"direction": Literal[allowed], "return": str}
+    mcp.tool(structured_output=False)(move)
 
     app = mcp.streamable_http_app()
 
@@ -98,8 +104,13 @@ def maze_server(events: Events) -> Iterator[str]:
 
 @contextmanager
 def client_process(
-    command: list[str], cwd: str, env: dict[str, str], events: Events
+    command: list[str],
+    cwd: str,
+    env: dict[str, str],
+    events: Events,
+    prompt: str | None = None,
 ) -> Iterator[None]:
+    """Run a client, feeding ``prompt`` on stdin, and queue its JSON events."""
     def read_events() -> None:
         assert process.stdout is not None
         for line in process.stdout:
@@ -117,10 +128,10 @@ def client_process(
 
     with tempfile.TemporaryFile(mode="w+b") as stderr:
         process = subprocess.Popen(
-            command,
+            resolve_command(command, env),
             cwd=cwd,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if prompt is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=stderr,
             encoding="utf-8",
@@ -128,6 +139,13 @@ def client_process(
         )
         reader = Thread(target=read_events, daemon=True)
         reader.start()
+        if prompt is not None:
+            assert process.stdin is not None
+            try:
+                process.stdin.write(prompt)
+                process.stdin.close()
+            except OSError:
+                pass  # The client exited early; its exit is reported as usual.
         try:
             yield
         finally:

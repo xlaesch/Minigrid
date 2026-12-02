@@ -25,3 +25,7 @@ _build/
 .env
 .venv
 venv
+
+# Benchmark runs stay local; only the empty folder is tracked
+runs/*
+!runs/.gitkeep

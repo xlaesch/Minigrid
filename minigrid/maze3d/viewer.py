@@ -1,73 +1,93 @@
 from __future__ import annotations
 
-import math
+from typing import Iterable
 
 import pygame
 
+from minigrid.maze3d.cube import DEFAULT_PITCH, DEFAULT_YAW, draw_cube
 from minigrid.maze3d.environment import DIRECTIONS, Maze3D, Position
+from minigrid.mazes.palette import (  # noqa: E402
+    AGENT,
+    BACKGROUND,
+    FLOOR,
+    GOAL,
+    LIFT,
+    MUTED,
+    PANEL,
+    START,
+    TEXT,
+    TRAIL,
+    WALL_HIT,
+)
 
-BACKGROUND = (15, 21, 30)
-PANEL = (22, 32, 45)
-TEXT = (238, 243, 249)
-MUTED = (170, 189, 209)
-AGENT = (104, 225, 255)
-GOAL = (164, 238, 127)
-LIFT = (255, 200, 106)
-WALL_HIT = (255, 149, 126)
-FLOOR = (61, 86, 109)
-DIM_FLOOR = (41, 56, 73)
-TRAIL = (61, 114, 136)
-START = (188, 172, 255)
 Point = tuple[int, int]
 
 
-class MazeViewer:
-    """Show the active floor and its place in the cube as the agent moves."""
+class MazeScene:
+    """Draw the active floor and the whole maze as a see-through cube.
 
-    def __init__(self) -> None:
-        pygame.display.init()
+    The live window and the off-screen replay renderer share this drawing.
+    ``yaw`` and ``pitch`` aim the cube's camera, in degrees.
+    """
+
+    def __init__(self, surface: pygame.Surface) -> None:
         pygame.font.init()
-        try:
-            self._screen = pygame.display.set_mode((1120, 760), pygame.RESIZABLE)
-        except pygame.error:
-            self.close()
-            raise
-        pygame.display.set_caption("MiniGrid · Live 3D Maze")
+        self._screen = surface
         self._title = pygame.font.Font(None, 38)
         self._heading = pygame.font.Font(None, 29)
         self._text = pygame.font.Font(None, 23)
         self._small = pygame.font.Font(None, 19)
-        self._clock = pygame.time.Clock()
         self._frame: tuple[Maze3D, str, str] | None = None
         self._visited: set[Position] = set()
-        self.closed = False
+        self._trail: list[Position] = []
+        self.yaw = DEFAULT_YAW
+        self.pitch = DEFAULT_PITCH
+        self.cube_hint = "Drag to turn"
+        self._floor_view = (0, 0, 4, 0)
+        """(x0, y0, cell size, level) of the floor panel, for constraints."""
 
-    def __enter__(self) -> MazeViewer:
-        return self
+    # ---- geometry used by constraints -------------------------------------------
 
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
+    @property
+    def cell_px(self) -> int:
+        return self._floor_view[2]
 
-    def close(self) -> None:
-        pygame.display.quit()
-        pygame.font.quit()
+    def shows(self, position: Position) -> bool:
+        """Only the current floor is drawn."""
+        return len(position) == 3 and position[2] == self._floor_view[3]
 
-    def tick(self) -> bool:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT or (
-                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
-            ):
-                self.closed = True
-            elif event.type == pygame.VIDEORESIZE and self._frame is not None:
-                self._screen = pygame.display.get_surface() or self._screen
-                self.show(*self._frame)
-        self._clock.tick(60)
-        return not self.closed
+    def cell_center(self, position: Position) -> Point:
+        x0, y0, cell, _ = self._floor_view
+        return x0 + position[0] * cell, y0 + position[1] * cell
+
+    def edge_center(self, edge) -> Point:
+        *position, direction = edge
+        cx, cy = self.cell_center(tuple(position))
+        half = self.cell_px // 2
+        return (cx + half, cy) if direction == "east" else (cx, cy + half)
+
+    @property
+    def surface(self) -> pygame.Surface:
+        return self._screen
+
+    def mark_visited(self, positions: Iterable[Position]) -> None:
+        """Shade cells the agent passed between two calls to show.
+
+        Given the whole trail so far (as replays do), it also becomes the
+        trail drawn in the cube.
+        """
+        positions = list(positions)
+        self._visited.update(positions)
+        if len(positions) >= len(self._trail):
+            self._trail = positions
 
     def show(self, maze: Maze3D, model: str, status: str) -> None:
         if self._frame is None or self._frame[0] is not maze:
             self._visited.clear()
+            self._trail = []
         self._visited.add(maze.position)
+        if not self._trail or self._trail[-1] != maze.position:
+            self._trail.append(maze.position)
         self._frame = (maze, model, status)
 
         self._screen.fill(BACKGROUND)
@@ -107,9 +127,6 @@ class MazeViewer:
         }
         status_color = GOAL if status == "Goal" else TEXT
         self._label(status_labels.get(status, status), (22, height - 29), status_color)
-        dismiss = self._small.render("Esc to close", True, MUTED)
-        self._screen.blit(dismiss, (width - dismiss.get_width() - 22, height - 26))
-        pygame.display.flip()
 
     def _label(self, text: str, position: Point, color=TEXT, *, font=None) -> None:
         self._screen.blit((font or self._text).render(text, True, color), position)
@@ -140,6 +157,7 @@ class MazeViewer:
         )
         track = max(2, cell // 3)
         box = max(3, round(cell * 0.8))
+        self._floor_view = (x0, y0, cell, level)
 
         for y in range(maze.size):
             for x in range(maze.size):
@@ -177,16 +195,19 @@ class MazeViewer:
                         width=max(1, cell // 15),
                         border_radius=3,
                     )
-                if position == maze.position:
-                    pygame.draw.circle(
-                        self._screen, BACKGROUND, (px, py), max(3, cell // 5) + 2
-                    )
-                    pygame.draw.circle(self._screen, AGENT, (px, py), max(2, cell // 5))
                 for direction, side in (("up", -1), ("down", 1)):
                     if maze.passage(position, direction) is not None:
                         self._arrow(
                             px + side * box // 4, py + box // 3, max(2, cell // 9), side
                         )
+
+        # Constraints draw on the current floor, under the model's marker.
+        constraints = getattr(maze, "constraints", ())
+        for constraint, state in zip(constraints, getattr(maze, "states", ())):
+            constraint.draw(self, maze, state)
+        px, py = self.cell_center(maze.position)
+        pygame.draw.circle(self._screen, BACKGROUND, (px, py), max(3, cell // 5) + 2)
+        pygame.draw.circle(self._screen, AGENT, (px, py), max(2, cell // 5))
 
         legend_y = panel.bottom - 40
         x = panel.left + 14
@@ -209,6 +230,12 @@ class MazeViewer:
             legend = self._small.render(label, True, color)
             self._screen.blit(legend, (x + 15, legend_y - 18))
             x += 30 + legend.get_width()
+        for constraint in constraints:
+            for label, draw in constraint.legend():
+                draw(self._screen, x + 5, legend_y - 12)
+                legend = self._small.render(label, True, MUTED)
+                self._screen.blit(legend, (x + 15, legend_y - 18))
+                x += 30 + legend.get_width()
         distances = maze.observe()["wall_distances"]
         paths = "  ·  ".join(
             f"{d.title()} {distances[d]}" for d in DIRECTIONS if distances[d]
@@ -232,62 +259,95 @@ class MazeViewer:
         )
 
     def _draw_stack(self, maze: Maze3D, panel: pygame.Rect) -> None:
-        self._panel(panel, "3D cutaway", "The current level stays centered")
-        level = maze.position[2]
-        visible = range(max(0, level - 1), min(maze.size, level + 2))
-        span = maze.size - 1
-        center_y = (panel.top + 65 + panel.bottom - 21) / 2
-        gap = max(10, (panel.height - 102) / 3)
-        scale = max(
-            2,
-            min(
-                (panel.width - 70) / (math.sqrt(3) * maze.size), gap * 0.78 / maze.size
-            ),
-        )
-
-        def project(x: int, y: int, z: int) -> Point:
-            return (
-                round(panel.centerx + 12 + (x - y) * scale * math.sqrt(3) / 2),
-                round(center_y + (level - z) * gap + (x + y - span) * scale / 2),
+        self._panel(panel, "3D view", f"Lines are passages, gaps are walls  ·  {self.cube_hint}")
+        # Constraint status (keys carried, doors opened) at the foot of the panel.
+        lines = [
+            line
+            for constraint, state in zip(
+                getattr(maze, "constraints", ()), getattr(maze, "states", ())
             )
-
-        for z in visible:
-            color = FLOOR if z == level else DIM_FLOOR
-            for y in range(maze.size):
-                for x in range(maze.size):
-                    point = project(x, y, z)
-                    pygame.draw.circle(
-                        self._screen, color, point, max(2, round(scale * 0.26))
-                    )
-                    for direction in ("east", "south"):
-                        neighbor = maze.passage((x, y, z), direction)
-                        if neighbor is not None:
-                            pygame.draw.line(
-                                self._screen,
-                                color,
-                                point,
-                                project(*neighbor),
-                                max(2, round(scale * 0.23)),
-                            )
-            label_y = round(center_y + (level - z) * gap - scale * span / 2) - 2
+            for line in constraint.side_lines(maze, state)
+        ]
+        cube = pygame.Rect(
+            panel.left + 8,
+            panel.top + 58,
+            panel.width - 16,
+            panel.height - 66 - 22 * len(lines),
+        )
+        draw_cube(
+            self._screen,
+            cube,
+            maze,
+            trail=self._trail,
+            yaw=self.yaw,
+            pitch=self.pitch,
+            font=self._small,
+        )
+        for index, (text, color) in enumerate(lines):
             self._label(
-                f"Level {z + 1}",
-                (panel.left + 14, label_y),
-                AGENT if z == level else MUTED,
+                text,
+                (panel.left + 14, panel.bottom - 24 - 22 * (len(lines) - 1 - index)),
+                color,
                 font=self._small,
             )
 
-        if maze.goal[2] in visible:
-            pygame.draw.circle(
-                self._screen, GOAL, project(*maze.goal), max(4, round(scale * 0.32))
-            )
-        for direction in ("up", "down"):
-            neighbor = maze.passage(maze.position, direction)
-            if neighbor is not None:
-                pygame.draw.line(
-                    self._screen, LIFT, project(*maze.position), project(*neighbor), 2
-                )
-                pygame.draw.circle(self._screen, LIFT, project(*neighbor), 4, width=1)
-        pygame.draw.circle(
-            self._screen, AGENT, project(*maze.position), max(4, round(scale * 0.32))
-        )
+
+class MazeViewer(MazeScene):
+    """Show the active floor and its place in the cube as the agent moves."""
+
+    def __init__(self) -> None:
+        pygame.display.init()
+        pygame.font.init()
+        try:
+            screen = pygame.display.set_mode((1120, 760), pygame.RESIZABLE)
+        except pygame.error:
+            self.close()
+            raise
+        pygame.display.set_caption("MiniGrid · Live 3D Maze")
+        super().__init__(screen)
+        self._clock = pygame.time.Clock()
+        self.closed = False
+        self._dragging = False
+
+    def __enter__(self) -> MazeViewer:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        pygame.display.quit()
+        pygame.font.quit()
+
+    def tick(self) -> bool:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT or (
+                event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+            ):
+                self.closed = True
+            elif event.type == pygame.VIDEORESIZE and self._frame is not None:
+                self._screen = pygame.display.get_surface() or self._screen
+                self.show(*self._frame)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self._dragging = True
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self._dragging = False
+            elif (
+                event.type == pygame.MOUSEMOTION
+                and self._dragging
+                and self._frame is not None
+            ):
+                # Drag sideways to turn the cube, up and down to tilt it.
+                dx, dy = event.rel
+                self.yaw = (self.yaw - dx * 0.4) % 360
+                self.pitch = min(85.0, max(5.0, self.pitch + dy * 0.3))
+                self.show(*self._frame)
+        self._clock.tick(60)
+        return not self.closed
+
+    def show(self, maze: Maze3D, model: str, status: str) -> None:
+        super().show(maze, model, status)
+        width, height = self._screen.get_size()
+        dismiss = self._small.render("Esc to close", True, MUTED)
+        self._screen.blit(dismiss, (width - dismiss.get_width() - 22, height - 26))
+        pygame.display.flip()
