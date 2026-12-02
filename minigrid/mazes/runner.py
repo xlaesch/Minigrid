@@ -57,6 +57,17 @@ class Episode:
         return json.dumps({**asdict(self), "efficiency": self.efficiency})
 
 
+def _codex_direction(item: dict) -> str | None:
+    """The direction of a Codex move call, whose arguments may be JSON text."""
+    arguments = item.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return None
+    return arguments.get("direction") if isinstance(arguments, dict) else None
+
+
 def _failure(message: str) -> Outcome:
     text = message.lower()
     if any(
@@ -80,10 +91,13 @@ class ClientReport:
     outcome: Outcome | None = None
     detail: str | None = None
     seen_messages: set[str] = field(default_factory=set)
+    open_calls: set[str] = field(default_factory=set)
+    """Codex move calls started but not yet completed, by item id."""
     calls: list[tuple[str, bool]] = field(default_factory=list)
     """Move calls the client has made but the maze has not yet matched, as
-    (direction, parallel). A call is parallel when its API message already made
-    another call, so the model sent it before it could read the first result."""
+    (direction, parallel). A call is parallel when the model sent it before it
+    could read the result of another: for Claude Code, its API message already
+    made another call; for Codex, it started while another move was running."""
 
     def take_call(self, direction: str) -> bool | None:
         """Match a move request to its call; None while the call is not yet seen."""
@@ -119,6 +133,9 @@ class ClientReport:
                         self.fail(
                             "tool_protocol_error", "Codex attempted a non-maze tool"
                         )
+                    else:
+                        self.calls.append((_codex_direction(item), bool(self.open_calls)))
+                        self.open_calls.add(str(item.get("id")))
                 elif item.get("type") in {
                     "command_execution",
                     "file_change",
@@ -126,6 +143,10 @@ class ClientReport:
                     "collab_tool_call",
                 }:
                     self.fail("tool_protocol_error", "Codex attempted a non-maze tool")
+            elif kind == "item.completed":
+                item = event.get("item", {})
+                if item.get("type") == "mcp_tool_call":
+                    self.open_calls.discard(str(item.get("id")))
             return
 
         if kind == "system" and event.get("subtype") == "init":
@@ -263,14 +284,10 @@ def play(
 
                     stop = False
                     for request, since in list(waiting):
-                        # Claude Code can send several calls in one turn. The
+                        # Either client can send several calls in one turn. The
                         # first is a real move; the rest were sent before the
                         # model read its result, so they are refused, not played.
-                        parallel = (
-                            report.take_call(request.direction)
-                            if client == "claude"
-                            else False
-                        )
+                        parallel = report.take_call(request.direction)
                         if parallel is None:
                             if monotonic() - since < PARALLEL_WAIT:
                                 continue

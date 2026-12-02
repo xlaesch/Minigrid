@@ -204,6 +204,13 @@ fields, such as `carrying`, `keys`, and `doors`, `on_ice` and `ice`, `traps`,
 slide on ice is one attempt however far it goes, and only the cell where it
 stops counts toward the visit limit.
 
+The model must make one move per turn and read its result before the next. If
+it sends several moves at once, only the first is played. The others are refused
+with `"refused": true` and a message saying why. They do not move the model or
+count as attempts, and they are logged as `maze.move_refused` in `events.jsonl`.
+This applies to both clients. For Codex, a move counts as sent at once when it
+starts while another move is still running.
+
 An episode ends when the model reaches the goal, enters any cell for the tenth
 time, uses three attempts per cell, or steps into a trap. **Efficiency** is the optimal number of
 moves divided by the attempts used, on solved runs. The optimal path is found by

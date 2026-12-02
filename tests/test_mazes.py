@@ -540,3 +540,70 @@ def test_runner_refuses_moves_sent_in_the_same_turn(monkeypatch, tmp_path):
     ]
     refused = next(e for e in events if e["type"] == "maze.move_refused")
     assert refused["refused"] and "one move" in refused["message"].lower()
+
+
+CODEX_CLIENT = """
+import asyncio, json, sys
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url, directions, together = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3] == "1"
+
+def item(kind, number, direction):
+    print(json.dumps({"type": kind, "item": {
+        "id": f"item_{number}", "type": "mcp_tool_call", "server": "maze",
+        "tool": "move", "arguments": json.dumps({"direction": direction}),
+    }}), flush=True)
+
+async def main():
+    async with streamable_http_client(url) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            if together:
+                for number, direction in enumerate(directions):
+                    item("item.started", number, direction)
+                await asyncio.gather(*(
+                    session.call_tool("move", {"direction": d}) for d in directions
+                ))
+                for number, direction in enumerate(directions):
+                    item("item.completed", number, direction)
+            else:
+                for number, direction in enumerate(directions):
+                    item("item.started", number, direction)
+                    await session.call_tool("move", {"direction": direction})
+                    item("item.completed", number, direction)
+
+asyncio.run(main())
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_codex_moves_sent_at_once_are_refused(monkeypatch, tmp_path, together):
+    pytest.importorskip("mcp")
+    from minigrid.mazes import runner
+
+    maze = Maze(8, 0, doors(1))
+    route = [direction for direction, _ in maze.optimal_moves][:3]
+    monkeypatch.setattr(
+        runner,
+        "client_command",
+        lambda _client, _model, url, _prompt, _cwd, **_: [
+            sys.executable,
+            "-c",
+            CODEX_CLIENT,
+            url,
+            json.dumps(route),
+            "1" if together else "0",
+        ],
+    )
+    events = []
+    runner.play("codex", "script", maze, str(tmp_path), dict(os.environ), None, events.append)
+    kinds = [e["type"] for e in events if e["type"].startswith("maze.move")]
+    if together:
+        assert maze.attempts == 1
+        assert kinds == ["maze.move", "maze.move_refused", "maze.move_refused"]
+    else:
+        assert maze.attempts == 3
+        assert kinds == ["maze.move"] * 3
+

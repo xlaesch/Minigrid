@@ -110,6 +110,17 @@ def native_codex_process(
                                 "item": {"type": "command_execution"},
                             }
                         )
+                elif method == "item/completed":
+                    item = params.get("item") or {}
+                    if item.get("type") == "mcpToolCall":
+                        # The runner needs the end of each move call to tell
+                        # calls made one after another from calls made at once.
+                        events.put(
+                            {
+                                "type": "item.completed",
+                                "item": {**item, "type": "mcp_tool_call"},
+                            }
+                        )
                 elif method == "turn/completed":
                     turn = params["turn"]
                     if turn["status"] == "interrupted":
