@@ -265,3 +265,25 @@ def test_full_evaluation_stops_only_at_first_completed_zero_size():
     assert status == 1
     assert len(records) == 2
     assert summaries == [(5, 1, 1, 0.7)]
+
+
+def test_dragging_the_mouse_turns_the_cube(monkeypatch):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    with MazeViewer() as viewer:
+        viewer.show(Maze3D(3, 0), "script", "Running")
+        yaw, pitch = viewer.yaw, viewer.pitch
+        for event in (
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(800, 400)),
+            pygame.event.Event(
+                pygame.MOUSEMOTION, rel=(-50, 20), pos=(750, 420), buttons=(1, 0, 0)
+            ),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=(750, 420)),
+            pygame.event.Event(
+                pygame.MOUSEMOTION, rel=(-50, 20), pos=(700, 440), buttons=(0, 0, 0)
+            ),
+        ):
+            pygame.event.post(event)
+        assert viewer.tick()
+        # Only the motion while the button was held turns the cube.
+        assert viewer.yaw == pytest.approx((yaw + 20) % 360)
+        assert viewer.pitch == pytest.approx(pitch + 6)

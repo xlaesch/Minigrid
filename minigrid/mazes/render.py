@@ -5,7 +5,8 @@
     python -m minigrid.mazes.render runs/claude-sonnet/<episode folder> --check
 
 2D runs are drawn as a board, with each constraint drawing its own objects. 3D
-runs use the live view or every floor side by side (``--style``). Every run is
+runs use the live view, every floor side by side, or a see-through cube
+(``--style``); the cube slowly orbits. Every run is
 replayed through ``Maze`` before anything is drawn. If any observation the model
 received differs from what the maze code produces, the run is refused.
 """
@@ -26,6 +27,11 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
+from minigrid.maze3d.cube import (  # noqa: E402
+    DEFAULT_YAW,
+    ORBIT_DEGREES_PER_SECOND,
+    CubeScene,
+)
 from minigrid.maze3d.floors import FloorMapScene  # noqa: E402
 from minigrid.maze3d.viewer import MazeScene  # noqa: E402
 from minigrid.mazes import legacy  # noqa: E402
@@ -35,13 +41,14 @@ from minigrid.mazes.palette import BACKGROUND, MUTED, PANEL, TEXT  # noqa: E402
 from minigrid.mazes.recording import MazeRun, ReplayError, replay, verify  # noqa: E402
 from minigrid.mazes.scene import BoardScene  # noqa: E402
 
-Style = Literal["live", "floors"]
+Style = Literal["live", "floors", "cube"]
 Timing = Literal["fixed", "real"]
 CLIENT_LABELS = {"codex": "Codex CLI", "claude": "Claude Code"}
 DEFAULT_SIZES: dict[str, tuple[int, int]] = {
     "board": (1280, 720),
     "live": (1120, 760),
     "floors": (1280, 720),
+    "cube": (1280, 720),
 }
 CAPTION_HEIGHT = 132
 INTRO, OUTRO = 1.0, 2.5
@@ -160,9 +167,16 @@ class Player:
     """
 
     def __init__(
-        self, record: MazeRun, style: Style, size: tuple[int, int], captions: bool
+        self,
+        record: MazeRun,
+        style: Style,
+        size: tuple[int, int],
+        captions: bool,
+        orbit: float = ORBIT_DEGREES_PER_SECOND,
     ):
         self.record = record
+        self.orbit = orbit
+        """Degrees the cube turns per second of video."""
         width, height = size
         self.captions = captions
         self.canvas = pygame.Surface(
@@ -177,6 +191,8 @@ class Player:
             self.maze, 0, len(record.moves), trail=[self.maze.position]
         )
         self._scene = self._make_scene(style, scene_surface)
+        self.orbits = self.maze.dims == 3 and style in ("live", "cube") and orbit != 0
+        """Whether the camera turns with video time, not only with moves."""
         self._font = pygame.font.Font(None, 25)
         self._small = pygame.font.Font(None, 19)
         self._drawn: tuple[int, int | None] | None = None
@@ -190,9 +206,12 @@ class Player:
             return BoardScene(surface, self.title, self.maze)
         if style == "live":
             scene = MazeScene(surface)
+            scene.cube_hint = "Turning slowly"
             # The first show binds the scene to this maze; later moves add to it.
             scene.show(self.maze, self.title, "")
             return scene
+        if style == "cube":
+            return CubeScene(surface, self.title, self.maze.optimal_route())
         return FloorMapScene(surface, self.title, self.maze.optimal_route())
 
     def _draw_scene(self, beat: Beat) -> None:
@@ -221,8 +240,12 @@ class Player:
                 self.frame.trail.append(maze.position)
         self.frame.outcome = self.record.outcome if k == self.frame.n else None
 
-    def pixels(self, beat: Beat) -> np.ndarray:
-        key = (beat.k, beat.caption)
+    def pixels(self, beat: Beat, t: float = 0.0) -> np.ndarray:
+        key: tuple = (beat.k, beat.caption)
+        if self.orbits:
+            yaw = round((DEFAULT_YAW + self.orbit * t) % 360, 1)
+            self._scene.yaw = yaw
+            key += (yaw,)
         if key == self._drawn and self._pixels is not None:
             return self._pixels
         self._advance(beat.k)
@@ -267,8 +290,8 @@ def _even(frame: np.ndarray) -> np.ndarray:
     return np.pad(frame, ((0, height % 2), (0, width % 2), (0, 0)), mode="edge")
 
 
-def compose(players: list[Player], beats: list[Beat]) -> np.ndarray:
-    frames = [player.pixels(beat) for player, beat in zip(players, beats)]
+def compose(players: list[Player], beats: list[Beat], t: float = 0.0) -> np.ndarray:
+    frames = [player.pixels(beat, t) for player, beat in zip(players, beats)]
     if len(frames) == 1:
         return frames[0]
     gap = np.zeros((frames[0].shape[0], 6, 3), dtype=np.uint8)
@@ -289,25 +312,31 @@ def write(out: Path, players: list[Player], timelines: list[Timeline], fps: int)
         final = [timeline.beats[-1] for timeline in timelines]
         from PIL import Image
 
-        Image.fromarray(compose(players, final)).save(out)
+        Image.fromarray(compose(players, final, total)).save(out)
         return 1
 
     if suffix == ".gif":
         from PIL import Image
 
-        bounds = sorted({beat.start for tl in timelines for beat in tl.beats} | {total})
+        starts = {beat.start for tl in timelines for beat in tl.beats} | {total}
+        if any(player.orbits for player in players):
+            # An orbiting camera changes the picture between moves too.
+            starts |= {step / 10 for step in range(math.ceil(total * 10))}
+        bounds = sorted(starts)
         images: list[Image.Image] = []
         durations: list[int] = []
         previous = None
         for start, end in zip(bounds, bounds[1:]):
             beats = [tl.at(start) for tl in timelines]
             key = tuple((beat.k, beat.caption) for beat in beats)
+            if any(player.orbits for player in players):
+                key += (round(start, 1),)
             milliseconds = max(20, round((end - start) * 1000))
             if key == previous:
                 durations[-1] += milliseconds
                 continue
             previous = key
-            image = Image.fromarray(compose(players, beats))
+            image = Image.fromarray(compose(players, beats, start))
             images.append(image.convert("P", palette=Image.ADAPTIVE, colors=255))
             durations.append(milliseconds)
         images[0].save(
@@ -336,7 +365,9 @@ def write(out: Path, players: list[Player], timelines: list[Timeline], fps: int)
     try:
         for index in range(math.ceil(total * fps)):
             t = index / fps
-            writer.append_data(_even(compose(players, [tl.at(t) for tl in timelines])))
+            writer.append_data(
+                _even(compose(players, [tl.at(t) for tl in timelines], t))
+            )
             count += 1
     finally:
         writer.close()
@@ -420,10 +451,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--style",
-        choices=["live", "floors"],
+        choices=["live", "floors", "cube"],
         default="live",
         help="3D runs only. live: the spectator window's view; floors: every "
-        "level side by side. 2D runs always use the board",
+        "level side by side; cube: the whole maze as a see-through cube. live "
+        "and cube orbit slowly. 2D runs always use the board",
     )
     parser.add_argument(
         "--timing",
@@ -439,6 +471,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Longest recorded pause kept in real timing, in seconds",
     )
     parser.add_argument("--speed", type=float, default=1.0, help="Playback multiplier")
+    parser.add_argument(
+        "--orbit",
+        type=float,
+        default=ORBIT_DEGREES_PER_SECOND,
+        metavar="DEGREES",
+        help="3D live and cube styles: how far the cube turns per second of video "
+        f"(default {ORBIT_DEGREES_PER_SECOND:g}, one turn every "
+        f"{360 / ORBIT_DEGREES_PER_SECOND:g} s; 0 keeps it still)",
+    )
     parser.add_argument(
         "--captions",
         action="store_true",
@@ -488,7 +529,8 @@ def main(argv: list[str] | None = None) -> int:
     pygame.font.init()
     try:
         players = [
-            Player(record, args.style, size, args.captions) for record in records
+            Player(record, args.style, size, args.captions, args.orbit)
+            for record in records
         ]
         timelines = [
             build_timeline(

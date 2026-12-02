@@ -324,7 +324,24 @@ class FloorMapScene:
                 self._label(text, (x, y), color)
             y += 26
 
-        legend = [
+        legend = self._legend()
+        extra = [item for c in maze.constraints for item in c.legend()]
+        top = side.bottom - 24 * (len(legend) + len(extra)) - 10
+        if top < y + 6:
+            return  # Too short for the legend; the numbers matter more.
+        y = top
+        for text, kind in legend:
+            self._legend_icon(kind, x + 9, y + 8)
+            self._label(text, (x + 26, y), MUTED, font=self._small)
+            y += 24
+        for text, draw in extra:
+            draw(self._screen, x + 9, y + 8)
+            self._label(text, (x + 26, y), MUTED, font=self._small)
+            y += 24
+
+    def _legend(self) -> list[tuple[str, str]]:
+        """(label, icon kind) for the side panel's legend."""
+        return [
             ("Shortest path", "optimal"),
             ("Model's trail", "trail"),
             ("Wall hit  (× = up or down)", "hit"),
@@ -332,38 +349,27 @@ class FloorMapScene:
             ("Start", "start"),
             ("Goal", "goal"),
         ]
-        extra = [item for c in maze.constraints for item in c.legend()]
-        top = side.bottom - 24 * (len(legend) + len(extra)) - 10
-        if top < y + 6:
-            return  # Too short for the legend; the numbers matter more.
-        y = top
-        for text, kind in legend:
-            cx, cy = x + 9, y + 8
-            if kind == "optimal":
-                pygame.draw.line(
-                    self._screen, OPTIMAL[:3], (cx - 8, cy), (cx + 8, cy), 7
-                )
-            elif kind == "trail":
-                pygame.draw.line(self._screen, AGENT, (cx - 8, cy), (cx + 8, cy), 3)
-            elif kind == "hit":
-                pygame.draw.line(self._screen, WALL_HIT, (cx, cy - 7), (cx, cy + 7), 3)
-            elif kind == "lift":
-                self._arrow(cx - 4, cy, 4, -1, LIFT)
-                self._arrow(cx + 5, cy, 4, 1, LIFT)
-            else:
-                pygame.draw.rect(
-                    self._screen,
-                    START if kind == "start" else GOAL,
-                    (cx - 6, cy - 6, 12, 12),
-                    width=2,
-                    border_radius=2,
-                )
-            self._label(text, (x + 26, y), MUTED, font=self._small)
-            y += 24
-        for text, draw in extra:
-            draw(self._screen, x + 9, y + 8)
-            self._label(text, (x + 26, y), MUTED, font=self._small)
-            y += 24
+
+    def _legend_icon(self, kind: str, cx: int, cy: int) -> None:
+        if kind == "optimal":
+            pygame.draw.line(
+                self._screen, OPTIMAL[:3], (cx - 8, cy), (cx + 8, cy), 7
+            )
+        elif kind == "trail":
+            pygame.draw.line(self._screen, AGENT, (cx - 8, cy), (cx + 8, cy), 3)
+        elif kind == "hit":
+            pygame.draw.line(self._screen, WALL_HIT, (cx, cy - 7), (cx, cy + 7), 3)
+        elif kind == "lift":
+            self._arrow(cx - 4, cy, 4, -1, LIFT)
+            self._arrow(cx + 5, cy, 4, 1, LIFT)
+        else:
+            pygame.draw.rect(
+                self._screen,
+                START if kind == "start" else GOAL,
+                (cx - 6, cy - 6, 12, 12),
+                width=2,
+                border_radius=2,
+            )
 
     def _label(self, text: str, position, color=TEXT, *, font=None) -> None:
         self._screen.blit((font or self._text).render(text, True, color), position)

@@ -146,7 +146,7 @@ def test_real_timeline_caps_pauses(tmp_path):
 # ---- rendering ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("style", ["live", "floors"])
+@pytest.mark.parametrize("style", ["live", "floors", "cube"])
 def test_render_cube_as_gif_png_and_mp4(tmp_path, style):
     from PIL import Image
 
@@ -154,7 +154,11 @@ def test_render_cube_as_gif_png_and_mp4(tmp_path, style):
     moves = len(MazeRun.load(run).moves)
     assert render.main([str(run.parent), "--style", style, "--format", "gif"]) == 0
     with Image.open(run.parent / f"{style}.gif") as image:
-        assert image.n_frames == moves + 1
+        if style == "floors":
+            assert image.n_frames == moves + 1
+        else:
+            # The live and cube views orbit, so frames change between moves too.
+            assert image.n_frames > moves + 1
         assert image.size == render.DEFAULT_SIZES[style]
     assert render.main([str(run), "--style", style, "--format", "png"]) == 0
     assert (run.parent / f"{style}.png").exists()

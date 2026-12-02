@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import math
 from typing import Iterable
 
 import pygame
 
+from minigrid.maze3d.cube import DEFAULT_PITCH, DEFAULT_YAW, draw_cube
 from minigrid.maze3d.environment import DIRECTIONS, Maze3D, Position
 from minigrid.mazes.palette import (  # noqa: E402
     AGENT,
     BACKGROUND,
-    DIM_FLOOR,
     FLOOR,
     GOAL,
     LIFT,
@@ -25,9 +24,10 @@ Point = tuple[int, int]
 
 
 class MazeScene:
-    """Draw the active floor and its place in the cube onto any surface.
+    """Draw the active floor and the whole maze as a see-through cube.
 
     The live window and the off-screen replay renderer share this drawing.
+    ``yaw`` and ``pitch`` aim the cube's camera, in degrees.
     """
 
     def __init__(self, surface: pygame.Surface) -> None:
@@ -39,6 +39,10 @@ class MazeScene:
         self._small = pygame.font.Font(None, 19)
         self._frame: tuple[Maze3D, str, str] | None = None
         self._visited: set[Position] = set()
+        self._trail: list[Position] = []
+        self.yaw = DEFAULT_YAW
+        self.pitch = DEFAULT_PITCH
+        self.cube_hint = "Drag to turn"
         self._floor_view = (0, 0, 4, 0)
         """(x0, y0, cell size, level) of the floor panel, for constraints."""
 
@@ -67,13 +71,23 @@ class MazeScene:
         return self._screen
 
     def mark_visited(self, positions: Iterable[Position]) -> None:
-        """Shade cells the agent passed between two calls to show."""
+        """Shade cells the agent passed between two calls to show.
+
+        Given the whole trail so far (as replays do), it also becomes the
+        trail drawn in the cube.
+        """
+        positions = list(positions)
         self._visited.update(positions)
+        if len(positions) >= len(self._trail):
+            self._trail = positions
 
     def show(self, maze: Maze3D, model: str, status: str) -> None:
         if self._frame is None or self._frame[0] is not maze:
             self._visited.clear()
+            self._trail = []
         self._visited.add(maze.position)
+        if not self._trail or self._trail[-1] != maze.position:
+            self._trail.append(maze.position)
         self._frame = (maze, model, status)
 
         self._screen.fill(BACKGROUND)
@@ -245,58 +259,7 @@ class MazeScene:
         )
 
     def _draw_stack(self, maze: Maze3D, panel: pygame.Rect) -> None:
-        self._panel(panel, "3D cutaway", "The current level stays centered")
-        level = maze.position[2]
-        visible = range(max(0, level - 1), min(maze.size, level + 2))
-        span = maze.size - 1
-        center_y = (panel.top + 65 + panel.bottom - 21) / 2
-        gap = max(10, (panel.height - 102) / 3)
-        scale = max(
-            2,
-            min(
-                (panel.width - 70) / (math.sqrt(3) * maze.size), gap * 0.78 / maze.size
-            ),
-        )
-
-        def project(x: int, y: int, z: int) -> Point:
-            return (
-                round(panel.centerx + 12 + (x - y) * scale * math.sqrt(3) / 2),
-                round(center_y + (level - z) * gap + (x + y - span) * scale / 2),
-            )
-
-        for z in visible:
-            color = FLOOR if z == level else DIM_FLOOR
-            for y in range(maze.size):
-                for x in range(maze.size):
-                    point = project(x, y, z)
-                    pygame.draw.circle(
-                        self._screen, color, point, max(2, round(scale * 0.26))
-                    )
-                    for direction in ("east", "south"):
-                        neighbor = maze.passage((x, y, z), direction)
-                        if neighbor is not None:
-                            pygame.draw.line(
-                                self._screen,
-                                color,
-                                point,
-                                project(*neighbor),
-                                max(2, round(scale * 0.23)),
-                            )
-            label_y = round(center_y + (level - z) * gap - scale * span / 2) - 2
-            self._label(
-                f"Level {z + 1}",
-                (panel.left + 14, label_y),
-                AGENT if z == level else MUTED,
-                font=self._small,
-            )
-
-        # Constraints draw themselves on the visible levels through the projection.
-        cutaway = _Cutaway(self._screen, project, visible, max(8, round(scale * 1.1)))
-        for constraint, state in zip(
-            getattr(maze, "constraints", ()), getattr(maze, "states", ())
-        ):
-            constraint.draw(cutaway, maze, state)
-
+        self._panel(panel, "3D view", f"Lines are passages, gaps are walls  ·  {self.cube_hint}")
         # Constraint status (keys carried, doors opened) at the foot of the panel.
         lines = [
             line
@@ -305,6 +268,21 @@ class MazeScene:
             )
             for line in constraint.side_lines(maze, state)
         ]
+        cube = pygame.Rect(
+            panel.left + 8,
+            panel.top + 58,
+            panel.width - 16,
+            panel.height - 66 - 22 * len(lines),
+        )
+        draw_cube(
+            self._screen,
+            cube,
+            maze,
+            trail=self._trail,
+            yaw=self.yaw,
+            pitch=self.pitch,
+            font=self._small,
+        )
         for index, (text, color) in enumerate(lines):
             self._label(
                 text,
@@ -312,43 +290,6 @@ class MazeScene:
                 color,
                 font=self._small,
             )
-
-        if maze.goal[2] in visible:
-            pygame.draw.circle(
-                self._screen, GOAL, project(*maze.goal), max(4, round(scale * 0.32))
-            )
-        for direction in ("up", "down"):
-            neighbor = maze.passage(maze.position, direction)
-            if neighbor is not None:
-                pygame.draw.line(
-                    self._screen, LIFT, project(*maze.position), project(*neighbor), 2
-                )
-                pygame.draw.circle(self._screen, LIFT, project(*neighbor), 4, width=1)
-        pygame.draw.circle(
-            self._screen, AGENT, project(*maze.position), max(4, round(scale * 0.32))
-        )
-
-
-class _Cutaway:
-    """The geometry constraints draw with, mapped onto the 3D cutaway's levels."""
-
-    def __init__(self, surface, project, levels: range, cell_px: int) -> None:
-        self.surface = surface
-        self._project = project
-        self._levels = levels
-        self.cell_px = cell_px
-
-    def shows(self, position: Position) -> bool:
-        return len(position) == 3 and position[2] in self._levels
-
-    def cell_center(self, position: Position) -> Point:
-        return self._project(*position)
-
-    def edge_center(self, edge) -> Point:
-        *position, direction = edge
-        a = self._project(*position)
-        b = self._project(*Maze3D.neighbor(tuple(position), direction))
-        return (a[0] + b[0]) // 2, (a[1] + b[1]) // 2
 
 
 class MazeViewer(MazeScene):
@@ -366,6 +307,7 @@ class MazeViewer(MazeScene):
         super().__init__(screen)
         self._clock = pygame.time.Clock()
         self.closed = False
+        self._dragging = False
 
     def __enter__(self) -> MazeViewer:
         return self
@@ -385,6 +327,20 @@ class MazeViewer(MazeScene):
                 self.closed = True
             elif event.type == pygame.VIDEORESIZE and self._frame is not None:
                 self._screen = pygame.display.get_surface() or self._screen
+                self.show(*self._frame)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self._dragging = True
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                self._dragging = False
+            elif (
+                event.type == pygame.MOUSEMOTION
+                and self._dragging
+                and self._frame is not None
+            ):
+                # Drag sideways to turn the cube, up and down to tilt it.
+                dx, dy = event.rel
+                self.yaw = (self.yaw - dx * 0.4) % 360
+                self.pitch = min(85.0, max(5.0, self.pitch + dy * 0.3))
                 self.show(*self._frame)
         self._clock.tick(60)
         return not self.closed

@@ -241,6 +241,7 @@ folder:
 ```console
 python -m minigrid.mazes.render runs/claude-sonnet/<episode folder>
 python -m minigrid.mazes.render runs/claude-sonnet/<episode folder> --captions --timing real
+python -m minigrid.mazes.render runs/claude-sonnet/<3D episode> --style cube
 python -m minigrid.mazes.render runs/claude-sonnet/<3D episode> --style floors
 python -m minigrid.mazes.render runs/claude-sonnet/A --compare runs/claude-opus/B
 python -m minigrid.mazes.render runs/claude-sonnet/<episode folder> --check
@@ -253,8 +254,20 @@ render.
 - **2D runs** are drawn as a board, with the shortest path shaded, the model's
   trail, a red mark on every blocked move, each constraint's objects (doors and
   keys), and a stats panel.
-- **3D runs** use `--style live` (default, the live window's view) or
-  `--style floors` (every floor side by side, including constraints).
+- **3D runs** have three styles:
+  - `--style live` (default) is the live window's view: the current floor as a
+    flat map next to the whole maze as a see-through cube.
+  - `--style cube` shows the see-through cube full size with the stats panel
+    and the shortest path.
+  - `--style floors` shows every floor side by side, flat.
+
+  In the cube, every passage is a line between two cells, so a gap is a wall.
+  Passages up and down are yellow. The model's level is highlighted, with its
+  walls drawn as see-through panels, and the other levels fade back. Keys,
+  doors, ice, and traps are drawn in every style. The `live` and `cube` videos
+  slowly orbit the cube (one turn every 90 s), which makes depth much easier
+  to read. `--orbit DEGREES` sets how far it turns per second (default 4), and
+  `--orbit 0` keeps it still.
 - `--timing fixed` (default) gives each move 0.3 s (`--step-seconds`). `--timing
   real` follows the recorded pace, shortening pauses to at most `--max-pause`
   (2 s). `--speed` scales either one.
@@ -267,8 +280,10 @@ render.
 
 ## Watching live and client details
 
-Without `--headless`, a window follows the model: the board for 2D, and a floor
-map with a 3D cutaway for 3D. Escape or closing the window ends the run. The
+Without `--headless`, a window follows the model: the board for 2D, and for 3D
+a map of the current floor next to the see-through cube. Drag with the mouse to
+turn the cube (sideways) or tilt it (up and down). Escape or closing the window
+ends the run. The
 terminal shows the client's tool calls next to the maze's move results. Add
 `--raw-events` for the original JSON events.
 
