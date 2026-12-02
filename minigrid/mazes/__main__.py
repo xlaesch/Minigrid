@@ -173,13 +173,14 @@ def check_arguments(
         parser.error("--transcript and --output need separate files")
     kind = MAZES[args.maze]
     dims = kind["dims"]
-    try:
-        check_dimensions(registry.parse(specs), dims)
-    except ValueError as error:
-        parser.error(str(error))
     if args.size is not None and args.size < 2:
         parser.error("--size must be at least 2")
     sizes = kind["full"] if args.full else (args.size or kind["size"],)
+    try:
+        for size in sizes:
+            check_dimensions(registry.parse(specs), dims, size)
+    except ValueError as error:
+        parser.error(str(error))
     return specs, dims, sizes
 
 

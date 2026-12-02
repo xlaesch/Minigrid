@@ -5,7 +5,7 @@ coordinates and the grid cell between two neighboring cells is either a
 ``Wall`` or open. A 3D maze stacks ``size`` floors and keeps a set of open
 passages between them. A carved maze has exactly one route between any two
 cells; a constraint may open extra passages while placing its objects, which
-makes loops (traps do), or lay out a maze of its own (dilemma does). Recorded
+makes loops (traps do), or lay out a maze of its own (dilemma and box do). Recorded
 mazes store every passage, loops included. Constraints add their own MiniGrid objects (doors, keys, floor tiles, lava) and their own
 movement rules.
 
@@ -100,11 +100,19 @@ def check_combination(constraints: Sequence[Constraint]) -> None:
         )
 
 
-def check_dimensions(constraints: Sequence[Constraint], dims: int) -> None:
-    """Refuse a 2D-only constraint (dilemma) in a 3D maze."""
+def check_dimensions(
+    constraints: Sequence[Constraint], dims: int, size: int | None = None
+) -> None:
+    """Refuse a 2D-only constraint (dilemma) in a 3D maze, and a fixed-size
+    constraint (box) at any other size."""
     for constraint in constraints:
         if dims != 2 and constraint.flat_only:
             raise ValueError(f"{constraint.name} works only in 2D mazes")
+        fixed = constraint.fixed_size
+        if fixed is not None and size is not None and size != fixed:
+            raise ValueError(
+                f"{constraint.name} mazes are {fixed}×{fixed}; use --size {fixed}"
+            )
 
 
 @dataclass
@@ -148,7 +156,7 @@ class Maze:
         if len(set(names)) != len(names):
             raise ValueError("Each constraint can be used once")
         check_combination(constraints)
-        check_dimensions(constraints, dims)
+        check_dimensions(constraints, dims, size)
         self.size = size
         self.seed = seed
         self.dims = dims

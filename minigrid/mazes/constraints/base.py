@@ -50,6 +50,8 @@ class Constraint:
     """Whether ``place`` opens extra passages; such a constraint runs alone."""
     flat_only: ClassVar[bool] = False
     """Whether the constraint works only in 2D mazes."""
+    fixed_size: ClassVar[int | None] = None
+    """The only maze size the constraint's layout fits, if it has one."""
 
     def __init__(self, option: str | None = None):
         self.option = option
