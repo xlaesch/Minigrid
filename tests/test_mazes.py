@@ -394,3 +394,27 @@ def test_client_check_explains_how_to_fix_an_old_or_missing_client(monkeypatch):
     monkeypatch.setattr(clients.shutil, "which", lambda *a, **k: None)
     with pytest.raises(RuntimeError, match="not installed"):
         clients.check_client("codex", {}, ".")
+
+
+def test_live_3d_view_draws_keys_and_doors_on_the_current_floor():
+    import pygame
+
+    from minigrid.maze3d.viewer import MazeScene
+    from minigrid.mazes.constraints.doors_keys import DISPLAY
+
+    pygame.init()
+    surface = pygame.Surface((1120, 760))
+    scene = MazeScene(surface)
+    maze = Maze(3, 0, doors(1), dims=3)
+    pair = maze.constraints[0].pairs[0]
+    red = pygame.Color(*DISPLAY[pair.color])
+
+    maze.position = (0, 0, pair.key[2])
+    scene.show(maze, "script", "Running")
+    assert scene.shows(pair.key)
+    assert surface.get_at(scene.cell_center(pair.key)) == red  # the key's diamond
+    other = (pair.key[2] + 1) % maze.size
+    maze.position = (0, 0, other)
+    scene.show(maze, "script", "Running")
+    assert not scene.shows(pair.key)
+    assert surface.get_at(scene.cell_center(pair.key)) != red

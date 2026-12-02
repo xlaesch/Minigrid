@@ -145,6 +145,8 @@ class Ice(Constraint):
         cell = scene.cell_px
         box = max(4, round(cell * 0.86))
         for position in self.cells:
+            if not scene.shows(position):
+                continue
             rect = pygame.Rect(0, 0, box, box)
             rect.center = scene.cell_center(position)
             pygame.draw.rect(

@@ -246,6 +246,8 @@ class DoorsKeys(Constraint):
     def draw(self, scene, maze: Maze, state: Inventory) -> None:
         cell = scene.cell_px
         for pair in self.pairs:
+            if not scene.shows(tuple(pair.door[:-1])):
+                continue
             direction = pair.door[-1]
             cx, cy = scene.edge_center(pair.door)
             color = DISPLAY.get(pair.color, (200, 200, 200))
@@ -258,6 +260,8 @@ class DoorsKeys(Constraint):
             else:
                 pygame.draw.rect(scene.surface, color, rect, border_radius=2)
         for color, position in state.floor_keys:
+            if not scene.shows(position):
+                continue
             cx, cy = scene.cell_center(position)
             _diamond(
                 scene.surface,

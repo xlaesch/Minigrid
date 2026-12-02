@@ -39,6 +39,28 @@ class MazeScene:
         self._small = pygame.font.Font(None, 19)
         self._frame: tuple[Maze3D, str, str] | None = None
         self._visited: set[Position] = set()
+        self._floor_view = (0, 0, 4, 0)
+        """(x0, y0, cell size, level) of the floor panel, for constraints."""
+
+    # ---- geometry used by constraints -------------------------------------------
+
+    @property
+    def cell_px(self) -> int:
+        return self._floor_view[2]
+
+    def shows(self, position: Position) -> bool:
+        """Only the current floor is drawn."""
+        return len(position) == 3 and position[2] == self._floor_view[3]
+
+    def cell_center(self, position: Position) -> Point:
+        x0, y0, cell, _ = self._floor_view
+        return x0 + position[0] * cell, y0 + position[1] * cell
+
+    def edge_center(self, edge) -> Point:
+        *position, direction = edge
+        cx, cy = self.cell_center(tuple(position))
+        half = self.cell_px // 2
+        return (cx + half, cy) if direction == "east" else (cx, cy + half)
 
     @property
     def surface(self) -> pygame.Surface:
@@ -121,6 +143,7 @@ class MazeScene:
         )
         track = max(2, cell // 3)
         box = max(3, round(cell * 0.8))
+        self._floor_view = (x0, y0, cell, level)
 
         for y in range(maze.size):
             for x in range(maze.size):
@@ -158,16 +181,19 @@ class MazeScene:
                         width=max(1, cell // 15),
                         border_radius=3,
                     )
-                if position == maze.position:
-                    pygame.draw.circle(
-                        self._screen, BACKGROUND, (px, py), max(3, cell // 5) + 2
-                    )
-                    pygame.draw.circle(self._screen, AGENT, (px, py), max(2, cell // 5))
                 for direction, side in (("up", -1), ("down", 1)):
                     if maze.passage(position, direction) is not None:
                         self._arrow(
                             px + side * box // 4, py + box // 3, max(2, cell // 9), side
                         )
+
+        # Constraints draw on the current floor, under the model's marker.
+        constraints = getattr(maze, "constraints", ())
+        for constraint, state in zip(constraints, getattr(maze, "states", ())):
+            constraint.draw(self, maze, state)
+        px, py = self.cell_center(maze.position)
+        pygame.draw.circle(self._screen, BACKGROUND, (px, py), max(3, cell // 5) + 2)
+        pygame.draw.circle(self._screen, AGENT, (px, py), max(2, cell // 5))
 
         legend_y = panel.bottom - 40
         x = panel.left + 14
@@ -190,6 +216,12 @@ class MazeScene:
             legend = self._small.render(label, True, color)
             self._screen.blit(legend, (x + 15, legend_y - 18))
             x += 30 + legend.get_width()
+        for constraint in constraints:
+            for label, draw in constraint.legend():
+                draw(self._screen, x + 5, legend_y - 12)
+                legend = self._small.render(label, True, MUTED)
+                self._screen.blit(legend, (x + 15, legend_y - 18))
+                x += 30 + legend.get_width()
         distances = maze.observe()["wall_distances"]
         paths = "  ·  ".join(
             f"{d.title()} {distances[d]}" for d in DIRECTIONS if distances[d]
@@ -258,6 +290,29 @@ class MazeScene:
                 font=self._small,
             )
 
+        # Constraints draw themselves on the visible levels through the projection.
+        cutaway = _Cutaway(self._screen, project, visible, max(8, round(scale * 1.1)))
+        for constraint, state in zip(
+            getattr(maze, "constraints", ()), getattr(maze, "states", ())
+        ):
+            constraint.draw(cutaway, maze, state)
+
+        # Constraint status (keys carried, doors opened) at the foot of the panel.
+        lines = [
+            line
+            for constraint, state in zip(
+                getattr(maze, "constraints", ()), getattr(maze, "states", ())
+            )
+            for line in constraint.side_lines(maze, state)
+        ]
+        for index, (text, color) in enumerate(lines):
+            self._label(
+                text,
+                (panel.left + 14, panel.bottom - 24 - 22 * (len(lines) - 1 - index)),
+                color,
+                font=self._small,
+            )
+
         if maze.goal[2] in visible:
             pygame.draw.circle(
                 self._screen, GOAL, project(*maze.goal), max(4, round(scale * 0.32))
@@ -272,6 +327,28 @@ class MazeScene:
         pygame.draw.circle(
             self._screen, AGENT, project(*maze.position), max(4, round(scale * 0.32))
         )
+
+
+class _Cutaway:
+    """The geometry constraints draw with, mapped onto the 3D cutaway's levels."""
+
+    def __init__(self, surface, project, levels: range, cell_px: int) -> None:
+        self.surface = surface
+        self._project = project
+        self._levels = levels
+        self.cell_px = cell_px
+
+    def shows(self, position: Position) -> bool:
+        return len(position) == 3 and position[2] in self._levels
+
+    def cell_center(self, position: Position) -> Point:
+        return self._project(*position)
+
+    def edge_center(self, edge) -> Point:
+        *position, direction = edge
+        a = self._project(*position)
+        b = self._project(*Maze3D.neighbor(tuple(position), direction))
+        return (a[0] + b[0]) // 2, (a[1] + b[1]) // 2
 
 
 class MazeViewer(MazeScene):

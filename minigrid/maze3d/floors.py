@@ -116,6 +116,10 @@ class FloorMapScene:
 
     # ---- geometry used by constraints ---------------------------------------------
 
+    def shows(self, position: Position) -> bool:
+        """Whether this view draws the cell; every floor is shown."""
+        return True
+
     @property
     def cell_px(self) -> int:
         return self._layout[0][3]

@@ -115,7 +115,12 @@ class Constraint:
     # ---- drawing --------------------------------------------------------------
 
     def draw(self, scene: BoardScene, maze: Maze, state: Any) -> None:
-        """Draw this constraint's objects on the board."""
+        """Draw this constraint's objects on the board.
+
+        Use ``scene.cell_center``, ``scene.edge_center``, and ``scene.cell_px``, and
+        skip cells where ``scene.shows(position)`` is false: the live 3D view only
+        shows the current floor.
+        """
 
     def side_lines(self, maze: Maze, state: Any) -> list[tuple[str, Color]]:
         """Lines for the stats panel."""

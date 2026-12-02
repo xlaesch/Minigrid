@@ -63,6 +63,10 @@ class BoardScene:
 
     # ---- geometry used by constraints ---------------------------------------------
 
+    def shows(self, position: Position) -> bool:
+        """Whether this view draws the cell; the board shows every cell."""
+        return True
+
     def cell_center(self, position: Position) -> tuple[int, int]:
         return (
             self._x0 + position[0] * self.cell_px,

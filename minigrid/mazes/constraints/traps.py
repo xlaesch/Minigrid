@@ -123,6 +123,8 @@ class Traps(Constraint):
         cell = scene.cell_px
         box = max(4, round(cell * 0.7))
         for position in self.cells:
+            if not scene.shows(position):
+                continue
             rect = pygame.Rect(0, 0, box, box)
             rect.center = scene.cell_center(position)
             pygame.draw.rect(scene.surface, LAVA, rect, border_radius=max(1, cell // 8))
