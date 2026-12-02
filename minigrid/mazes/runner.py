@@ -202,7 +202,7 @@ def play(
                 )
             else:
                 command = client_command(client, model, url, prompt, cwd)
-                session = client_process(command, cwd, env, events)
+                session = client_process(command, cwd, env, events, prompt)
             with session:
                 while report.outcome is None:
                     if viewer is not None and not viewer.tick():

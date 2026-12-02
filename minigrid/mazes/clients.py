@@ -182,6 +182,14 @@ def client_command(
     *,
     native: bool = False,
 ) -> list[str]:
+    """The command that starts one episode's client session.
+
+    Headless sessions read the prompt from stdin, not from the command line:
+    on Windows the clients are npm ``.cmd`` launchers, and a batch file drops
+    everything after the first line break of an argument, so the model would
+    only see the prompt's first line. Send ``prompt`` with ``client_process``.
+    The interactive native clients (Linux) still take it as an argument.
+    """
     if client == "claude":
         config = json.dumps({"mcpServers": {"maze": {"type": "http", "url": url}}})
         return [
@@ -212,8 +220,8 @@ def client_command(
             model,
             "--system-prompt",
             INSTRUCTIONS,
-            "--",
-            prompt,
+            # --print reads the prompt from stdin when none is given here.
+            *(["--", prompt] if native else []),
         ]
 
     return [
@@ -230,7 +238,7 @@ def client_command(
         model,
         *codex_options(cwd, url),
         "--",
-        prompt,
+        "-",  # Read the prompt from stdin.
     ]
 
 
@@ -370,14 +378,16 @@ def verify_codex_tools(
                         )
                         received.wait(timeout=12)
             else:
-                command = client_command(
-                    "codex", model, url, "Validate maze tool availability.", cwd
-                )
+                probe = "Validate maze tool availability."
+                command = client_command("codex", model, url, probe, cwd)
                 command[-2:-2] = provider_options
                 subprocess.run(
                     resolve_command(command, probe_env),
                     env=probe_env,
                     cwd=cwd,
+                    input=probe,
+                    text=True,
+                    encoding="utf-8",
                     capture_output=True,
                     timeout=20,
                     check=False,

@@ -418,3 +418,64 @@ def test_live_3d_view_draws_keys_and_doors_on_the_current_floor():
     scene.show(maze, "script", "Running")
     assert not scene.shows(pair.key)
     assert surface.get_at(scene.cell_center(pair.key)) != red
+
+
+# ---- the prompt reaches the model whole ------------------------------------------
+
+
+ECHO_STDIN = (
+    "import json, sys\n"
+    "text = sys.stdin.read()\n"
+    "print(json.dumps({'type': 'echo', 'text': text, 'args': sys.argv[1:]}), flush=True)\n"
+)
+
+
+def _echoed(command, prompt):
+    from queue import Queue
+
+    from minigrid.mazes.transport import ClientExit, client_process
+
+    events = Queue()
+    with client_process(command, os.getcwd(), dict(os.environ), events, prompt):
+        while True:
+            event = events.get(timeout=20)
+            if isinstance(event, ClientExit):
+                raise AssertionError(f"Client exited without echoing: {event}")
+            if event.get("type") == "echo":
+                return event
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_headless_clients_take_the_prompt_on_stdin(client):
+    from minigrid.mazes.clients import client_command
+
+    prompt = Maze(8, 0, doors(1)).prompt()
+    assert prompt.count("\n") > 5
+    command = client_command(client, "model", "http://127.0.0.1:1/mcp", prompt, ".")
+    # A Windows .cmd launcher drops everything after a line break in an argument.
+    assert not any("\n" in part for part in command)
+    assert prompt not in command
+    if client == "codex":
+        assert command[-2:] == ["--", "-"]
+    native = client_command("claude", "model", "u", prompt, ".", native=True)
+    assert native[-1] == prompt
+
+
+def test_client_process_delivers_the_whole_prompt():
+    prompt = Maze(8, 0, doors(1)).prompt()
+    event = _echoed([sys.executable, "-c", ECHO_STDIN], prompt)
+    assert event["text"] == prompt
+
+
+@pytest.mark.skipif(os.name != "nt", reason="npm .cmd launchers exist on Windows")
+def test_prompt_survives_a_cmd_launcher(tmp_path):
+    script = tmp_path / "echo_stdin.py"
+    script.write_text(ECHO_STDIN, encoding="utf-8")
+    launcher = tmp_path / "client.cmd"
+    launcher.write_text(f'@ECHO off\r\n"{sys.executable}" "{script}" %*\r\n')
+    prompt = Maze(8, 0, doors(1)).prompt()
+    event = _echoed([str(launcher), "--model", "sonnet"], prompt)
+    assert event["text"] == prompt
+    # The bug this guards against: an argument loses all but its first line.
+    first_line_only = _echoed([str(launcher), "--", prompt], None)
+    assert first_line_only["args"][-1] == prompt.splitlines()[0]

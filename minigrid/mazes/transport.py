@@ -104,8 +104,13 @@ def maze_server(events: Events, directions: Sequence[str]) -> Iterator[str]:
 
 @contextmanager
 def client_process(
-    command: list[str], cwd: str, env: dict[str, str], events: Events
+    command: list[str],
+    cwd: str,
+    env: dict[str, str],
+    events: Events,
+    prompt: str | None = None,
 ) -> Iterator[None]:
+    """Run a client, feeding ``prompt`` on stdin, and queue its JSON events."""
     def read_events() -> None:
         assert process.stdout is not None
         for line in process.stdout:
@@ -126,7 +131,7 @@ def client_process(
             resolve_command(command, env),
             cwd=cwd,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if prompt is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=stderr,
             encoding="utf-8",
@@ -134,6 +139,13 @@ def client_process(
         )
         reader = Thread(target=read_events, daemon=True)
         reader.start()
+        if prompt is not None:
+            assert process.stdin is not None
+            try:
+                process.stdin.write(prompt)
+                process.stdin.close()
+            except OSError:
+                pass  # The client exited early; its exit is reported as usual.
         try:
             yield
         finally:

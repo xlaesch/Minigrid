@@ -118,10 +118,10 @@ five seeds at every standard size.
 
 | Maze | Command | What it tests | Default maze (seed, optimal moves) | Tried with a real model |
 |---|---|---|---|---|
-| 2D, plain | `python -m minigrid.mazes --client claude --model sonnet` | Baseline navigation from local wall distances | 8×8, seed 0, 44 moves | Yes: Sonnet solved it in 48 attempts |
+| 2D, plain | `python -m minigrid.mazes --client claude --model sonnet` | Baseline navigation from local wall distances | 8×8, seed 0, 44 moves | Needs a rerun: the earlier result had only the first line of the prompt (see below) |
 | 2D, one locked door | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys` | Planning a detour to fetch a key before the door | 8×8, seed 0, 46 moves | Yes: Sonnet solved it in 48 attempts, no door bumps |
 | 2D, several locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2` (up to `=6`) | Ordering several fetches while holding one key at a time | 8×8, seed 0, 54 moves with 2 doors | Not yet |
-| 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Haiku at 32×32 (246 moves) stopped after 2 moves to report progress, recorded as `tool_protocol_error`. Not yet tried with Sonnet |
+| 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Needs a rerun: Haiku's earlier run had only the first line of the prompt (see below) |
 | 2D large, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint doors_keys` (or `=2` and up) | Key detours that are far apart in a big maze | 40×40, seed 0, 634 moves; with 2 doors, 600 moves | Not yet |
 | 2D, ice | `python -m minigrid.mazes --client claude --model sonnet --constraint ice` (or `ice=30` for more ice) | Planning around slides that carry the model past turns | 8×8, seed 0, 40 moves (44 without ice, since a slide covers several cells in one move) | Not yet |
 | 2D large, ice | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint ice` | Slides over long routes | 40×40, seed 0, 410 moves | Not yet |
@@ -130,6 +130,13 @@ five seeds at every standard size.
 | 2D large, traps | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint traps` | Detours around traps over long routes | 40×40, seed 0, 614 moves | Not yet |
 | 3D cube, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 3d` | Keeping track of position across floors | 5×5×5, seed 0, 68 moves | Yes: Sonnet solved it in 69 attempts |
 | 3D cube, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 3d --constraint doors_keys` (or `=2` and up) | Both: floors and key detours | 5×5×5, seed 0, 70 moves; with 2 doors, seed 1 (seed 0 cannot hold them), 90 moves | Not yet |
+
+**Runs recorded on Windows before the prompt fix** (Claude Code installed with
+npm, so `claude` is a `.cmd` launcher) gave the model only the first line of the
+prompt: no coordinate rules, no `wall_distances` explanation, no starting
+observation, and no constraint rules. The telltale sign is a first move of
+`north` into a wall. The prompt now goes to the client on stdin, which keeps it
+whole on every platform. Rerun those mazes before comparing results.
 
 Standard sizes for `--full`: 2D uses 6, 8, 10, 12, 16, 20, 24, and 30 cells per
 side; 2D large uses 32, 40, 48, 56, and 64; 3D uses 5 through 15.
