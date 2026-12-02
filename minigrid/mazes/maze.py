@@ -5,8 +5,8 @@ coordinates and the grid cell between two neighboring cells is either a
 ``Wall`` or open. A 3D maze stacks ``size`` floors and keeps a set of open
 passages between them. A carved maze has exactly one route between any two
 cells; a constraint may open extra passages while placing its objects, which
-makes loops (traps do). Recorded mazes store every passage, loops included. Constraints
-add their own MiniGrid objects (doors, keys, floor tiles, lava) and their own
+makes loops (traps do), or lay out a maze of its own (dilemma does). Recorded
+mazes store every passage, loops included. Constraints add their own MiniGrid objects (doors, keys, floor tiles, lava) and their own
 movement rules.
 
 Every move goes through ``Maze.step``, and the solver searches with the same
@@ -100,6 +100,13 @@ def check_combination(constraints: Sequence[Constraint]) -> None:
         )
 
 
+def check_dimensions(constraints: Sequence[Constraint], dims: int) -> None:
+    """Refuse a 2D-only constraint (dilemma) in a 3D maze."""
+    for constraint in constraints:
+        if dims != 2 and constraint.flat_only:
+            raise ValueError(f"{constraint.name} works only in 2D mazes")
+
+
 @dataclass
 class Step:
     """The result of one move under every active constraint."""
@@ -141,6 +148,7 @@ class Maze:
         if len(set(names)) != len(names):
             raise ValueError("Each constraint can be used once")
         check_combination(constraints)
+        check_dimensions(constraints, dims)
         self.size = size
         self.seed = seed
         self.dims = dims
@@ -280,6 +288,12 @@ class Maze:
             self.put((self.level(a), a[0] + b[0] + 1, a[1] + b[1] + 1), None)
         else:
             self._vertical.add((a[0], a[1], min(self.level(a), self.level(b))))
+
+    def _close_all(self) -> None:
+        """Wall off every passage, so a constraint can lay out its own maze."""
+        self.floors = [self._closed_floor() for _ in self.floors]
+        self._vertical.clear()
+        self.put(self.cell(self.goal), Goal())
 
     def _open(self, edges: Iterable[Edge]) -> None:
         for edge in edges:

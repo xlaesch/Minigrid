@@ -48,6 +48,8 @@ class Constraint:
     """One line for --help and the README."""
     adds_loops: ClassVar[bool] = False
     """Whether ``place`` opens extra passages; such a constraint runs alone."""
+    flat_only: ClassVar[bool] = False
+    """Whether the constraint works only in 2D mazes."""
 
     def __init__(self, option: str | None = None):
         self.option = option

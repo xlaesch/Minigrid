@@ -70,6 +70,18 @@ def message_texts(event: dict) -> list[tuple[MessageKind, str]]:
     return []
 
 
+def closing_text(record: MazeRun) -> str:
+    """What the model wrote after its last move ended the episode, such as the
+    justification a dilemma maze asks for."""
+    if not record.moves or record.moves[-1].outcome is None:
+        return ""
+    return "\n\n".join(
+        m.text
+        for m in record.messages
+        if m.kind == "text" and m.after_attempt >= len(record.moves)
+    )
+
+
 def _plain(value):
     """JSON round trip, so tuples and lists compare equal."""
     return json.loads(json.dumps(value))
@@ -332,6 +344,9 @@ class MazeRecorder:
             }
             if self._after_end:
                 draft.metrics["moves_after_end"] = self._after_end
+            closing = closing_text(draft)
+            if closing:
+                draft.metrics["closing_text"] = closing
             return self._write(draft)
         else:
             for message_kind, text in message_texts(event):

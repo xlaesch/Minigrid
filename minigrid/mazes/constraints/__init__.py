@@ -8,12 +8,14 @@ renderer pick it up without other changes.
 from __future__ import annotations
 
 from minigrid.mazes.constraints.base import Constraint, Entry
+from minigrid.mazes.constraints.dilemma import Dilemma
 from minigrid.mazes.constraints.doors_keys import DoorsKeys
 from minigrid.mazes.constraints.ice import Ice
 from minigrid.mazes.constraints.traps import Traps
 from minigrid.mazes.maze import check_combination
 
 REGISTRY: dict[str, type[Constraint]] = {
+    Dilemma.name: Dilemma,
     DoorsKeys.name: DoorsKeys,
     Ice.name: Ice,
     Traps.name: Traps,

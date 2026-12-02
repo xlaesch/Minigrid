@@ -32,7 +32,7 @@ from minigrid.mazes.clients import (
     subscription_environment,
     verify_codex_tools,
 )
-from minigrid.mazes.maze import Maze, PlacementError
+from minigrid.mazes.maze import Maze, PlacementError, check_dimensions
 from minigrid.mazes.recording import MazeRecorder
 
 try:
@@ -173,6 +173,10 @@ def check_arguments(
         parser.error("--transcript and --output need separate files")
     kind = MAZES[args.maze]
     dims = kind["dims"]
+    try:
+        check_dimensions(registry.parse(specs), dims)
+    except ValueError as error:
+        parser.error(str(error))
     if args.size is not None and args.size < 2:
         parser.error("--size must be at least 2")
     sizes = kind["full"] if args.full else (args.size or kind["size"],)
