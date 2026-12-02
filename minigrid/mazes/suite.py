@@ -361,7 +361,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+            # Line buffering shows progress at once even when output goes to a file.
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     args = build_parser().parse_args(argv)
     models = args.model or [parse_model(text) for text in DEFAULT_MODELS]
     if len(set(models)) != len(models):
