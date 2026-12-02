@@ -10,6 +10,7 @@ OUTCOME_LABELS = {
     "visit_limit": "Visit limit reached",
     "move_limit": "Move limit reached",
     "trap": "Fell into a trap",
+    "gave_up": "Model gave up",
     "cancelled": "Cancelled",
     "api_error": "API error",
     "context_limit": "Context limit reached",

@@ -7,7 +7,7 @@
 Each model gets its own stream, and a stream plays its mazes one after another,
 so models run in parallel but two runs of one model never overlap. Pass 1 plays
 the first two seeds of every maze. If every pass-1 run ended inside the maze
-(solved, trap, or a limit), pass 2 plays the third seed. A run that fails
+(solved, trap, a limit, or the model giving up), pass 2 plays the third seed. A run that fails
 outside the maze (a client error, a usage limit, Ctrl+C) stops that model's
 stream, and pass 2 does not start; run the same command again with ``--resume``
 to play only what is missing.
@@ -33,8 +33,9 @@ from typing import Callable, Sequence
 
 from minigrid.mazes.catalog import model_folder, write_index
 
-MAZE_OUTCOMES = frozenset({"goal", "visit_limit", "move_limit", "trap"})
-"""Outcomes decided by the maze. Anything else means the run itself went wrong."""
+MAZE_OUTCOMES = frozenset({"goal", "visit_limit", "move_limit", "trap", "gave_up"})
+"""Outcomes decided by the model in the maze, including giving up. Anything else
+means the run itself went wrong."""
 
 DEFAULT_MODELS = (
     "claude:claude-opus-5-5",

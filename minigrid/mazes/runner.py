@@ -20,9 +20,14 @@ from minigrid.mazes.transport import (
 
 Outcome = (
     MazeOutcome
-    | Literal["cancelled", "api_error", "context_limit", "tool_protocol_error"]
+    | Literal[
+        "gave_up", "cancelled", "api_error", "context_limit", "tool_protocol_error"
+    ]
 )
-MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit", "trap"}
+MAZE_OUTCOMES = {"goal", "visit_limit", "move_limit", "trap", "gave_up"}
+"""Outcomes decided by the model in the maze. ``gave_up`` is the model ending
+its session before the goal or a limit; it counts as unsolved. Any other
+outcome means the run itself went wrong."""
 PARALLEL_WAIT = 1.0
 """Seconds a move request waits for the client message that made it."""
 CALLS_AFTER_END = 3
@@ -367,9 +372,7 @@ def play(
         report.fail("api_error", str(error))
 
     if report.outcome is None and maze.outcome is None:
-        report.fail(
-            "tool_protocol_error", "Model ended before reaching a maze limit or goal"
-        )
+        report.fail("gave_up", "Model ended before reaching a maze limit or goal")
     outcome = report.outcome
     if maze.outcome is not None and report.outcome != "tool_protocol_error":
         outcome = maze.outcome

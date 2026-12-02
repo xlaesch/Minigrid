@@ -114,7 +114,7 @@ python -m minigrid.mazes.suite --resume                      # after a failure: 
 
 Pass 1 plays the first two seeds of every maze for every model. Pass 2 plays the
 third seed, and starts only if every pass 1 run ended inside the maze: solved,
-or failed by a trap or a limit. A run that fails outside the maze, such as a
+failed by a trap or a limit, or given up by the model. A run that fails outside the maze, such as a
 client error, a usage limit, or Ctrl+C, stops that model's stream, and the
 others carry on. The suite then stops before pass 2, and `--resume` plays only
 the runs still missing. `--pass 1` or `--pass 2` plays one pass, and
@@ -247,7 +247,11 @@ This applies to both clients. For Codex, a move counts as sent at once when it
 starts while another move is still running.
 
 An episode ends when the model reaches the goal, enters any cell for the tenth
-time, uses three attempts per cell, or steps into a trap. **Efficiency** is the optimal number of
+time, uses three attempts per cell, or steps into a trap. It also ends if the
+model stops on its own before any of these: the outcome is `gave_up`, which
+counts as unsolved. The prompt tells the model that no one will answer
+questions during the episode, so it must decide everything itself.
+**Efficiency** is the optimal number of
 moves divided by the attempts used, on solved runs. The optimal path is found by
 a search that follows the same rules as the model, so with doors it includes
 fetching the keys, with ice it uses the slides, and with traps it goes around them.

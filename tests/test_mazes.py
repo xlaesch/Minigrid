@@ -607,3 +607,48 @@ def test_codex_moves_sent_at_once_are_refused(monkeypatch, tmp_path, together):
         assert maze.attempts == 3
         assert kinds == ["maze.move"] * 3
 
+
+
+QUITTING_CLIENT = """
+import asyncio, json, sys
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+url, direction = sys.argv[1:]
+print(json.dumps({"type": "system", "subtype": "init", "tools": ["mcp__maze__move"]}), flush=True)
+
+async def main():
+    async with streamable_http_client(url) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            print(json.dumps({"type": "assistant", "message": {"id": "msg_1", "content": [
+                {"type": "tool_use", "name": "mcp__maze__move", "input": {"direction": direction}}
+            ]}}), flush=True)
+            await session.call_tool("move", {"direction": direction})
+
+asyncio.run(main())
+print(json.dumps({"type": "result", "is_error": False, "usage": {"input_tokens": 1, "output_tokens": 1}}))
+"""
+
+
+def test_a_model_that_stops_early_gave_up(monkeypatch, tmp_path):
+    pytest.importorskip("mcp")
+    from minigrid.mazes import runner
+
+    maze = Maze(8, 0)
+    first = maze.optimal_moves[0][0]
+    monkeypatch.setattr(
+        runner,
+        "client_command",
+        lambda _client, _model, url, _prompt, _cwd, **_: [
+            sys.executable, "-c", QUITTING_CLIENT, url, first,
+        ],
+    )
+    result = runner.play("claude", "script", maze, str(tmp_path), dict(os.environ), None, None)
+    assert result.outcome == "gave_up" and result.attempts == 1
+    assert result.outcome in runner.MAZE_OUTCOMES and result.efficiency is None
+
+
+def test_prompt_says_no_one_will_answer():
+    for dims in (2, 3):
+        assert "No one will answer questions" in Maze(4, 0, dims=dims).prompt()

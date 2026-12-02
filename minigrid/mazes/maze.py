@@ -62,7 +62,9 @@ VISIT_LIMIT = 10
 
 PROMPT_2D = """Navigate the maze to the goal using the move tool. Call it one direction
 at a time and use each result before choosing the next move. Keep moving until
-the maze reports that the episode has ended. Coordinates are [x, y].
+the maze reports that the episode has ended. No one will answer questions or
+give permission during the episode, so make every decision yourself.
+Coordinates are [x, y].
 East and west are +x and -x. South and north are +y and -y.
 wall_distances gives the number of consecutive traversable cells in each
 direction. A distance of zero means a wall. A move attempts one step even if
@@ -72,7 +74,9 @@ terminal result, stop calling tools.
 
 PROMPT_3D = """Navigate the 3D maze to the goal using the move tool. Call it one direction
 at a time and use each result before choosing the next move. Keep moving until
-the maze reports that the episode has ended. Coordinates are [x, y, z].
+the maze reports that the episode has ended. No one will answer questions or
+give permission during the episode, so make every decision yourself.
+Coordinates are [x, y, z].
 East and west are +x and -x. South and north are +y and -y.
 Up and down are +z and -z. wall_distances gives the number of consecutive
 traversable cells in each direction. A distance of zero means a wall.
