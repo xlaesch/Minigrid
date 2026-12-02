@@ -119,7 +119,11 @@ class DoorsKeys(Constraint):
                 direction = next(d for d in maze.directions if maze.neighbor(a, d) == b)
                 door = maze.edge(a, direction)
                 # Off the route, so every key costs a detour.
-                spots = sorted(maze.region_before(door) - used - on_route)
+                spots = sorted(
+                    spot
+                    for spot in maze.region_before(door) - used - on_route
+                    if maze.get(maze.cell(spot)) is None  # not on another constraint's tile
+                )
                 if not spots:
                     break
                 key = rng.choice(spots)

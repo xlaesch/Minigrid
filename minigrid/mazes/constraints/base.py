@@ -6,8 +6,9 @@ A constraint is layered on the base 2D maze. It can
   (``load``/``dump``), and put them in the MiniGrid grid (``install``);
 - keep its own state, which must be hashable so the solver can search over it
   (``initial_state``);
-- allow, block, or change a single move (``enter``), and mirror state changes
-  back into the grid (``sync``);
+- allow, block, or change a single move (``enter``), carry a move on in the
+  same direction (``slides``), and mirror state changes back into the grid
+  (``sync``);
 - add fields to what the model observes (``observe``) and explain its rules in
   the prompt (``prompt``);
 - report its own counts (``metrics``);
@@ -82,6 +83,16 @@ class Constraint:
     ) -> Entry:
         """Decide a move through an open passage. The default allows it."""
         return Entry(state)
+
+    def slides(
+        self, maze: Maze, position: Position, direction: Direction, state: Any
+    ) -> bool:
+        """Whether a move that just entered ``position`` keeps going.
+
+        If any constraint says yes, the move continues one more cell in the same
+        direction, and stops in place when that next cell is blocked.
+        """
+        return False
 
     def sync(self, maze: Maze, before: Any, after: Any) -> None:
         """Mirror a change of state in the MiniGrid grid."""

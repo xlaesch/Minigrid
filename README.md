@@ -121,6 +121,9 @@ five seeds at every standard size.
 | 2D, several locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint doors_keys=2` (up to `=6`) | Ordering several fetches while holding one key at a time | 8×8, seed 0, 54 moves with 2 doors | Not yet |
 | 2D large, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large` (`--size 32` to `64`) | Navigation over long routes: memory of explored branches across hundreds of moves | 40×40, seed 0, 446 moves | Haiku at 32×32 (246 moves) stopped after 2 moves to report progress, recorded as `tool_protocol_error`. Not yet tried with Sonnet |
 | 2D large, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint doors_keys` (or `=2` and up) | Key detours that are far apart in a big maze | 40×40, seed 0, 634 moves; with 2 doors, 600 moves | Not yet |
+| 2D, ice | `python -m minigrid.mazes --client claude --model sonnet --constraint ice` (or `ice=30` for more ice) | Planning around slides that carry the model past turns | 8×8, seed 0, 40 moves (44 without ice, since a slide covers several cells in one move) | Not yet |
+| 2D large, ice | `python -m minigrid.mazes --client claude --model sonnet --maze 2d-large --constraint ice` | Slides over long routes | 40×40, seed 0, 410 moves | Not yet |
+| 2D, ice and locked doors | `python -m minigrid.mazes --client claude --model sonnet --constraint ice,doors_keys` | Key detours where slides can overshoot | 8×8, seed 1 (seed 0 cannot hold both), 41 moves | Not yet |
 | 3D cube, plain | `python -m minigrid.mazes --client claude --model sonnet --maze 3d` | Keeping track of position across floors | 5×5×5, seed 0, 68 moves | Yes: Sonnet solved it in 69 attempts |
 | 3D cube, locked doors | `python -m minigrid.mazes --client claude --model sonnet --maze 3d --constraint doors_keys` (or `=2` and up) | Both: floors and key detours | 5×5×5, seed 0, 70 moves; with 2 doors, seed 1 (seed 0 cannot hold them), 90 moves | Not yet |
 
@@ -131,13 +134,13 @@ side; 2D large uses 32, 40, 48, 56, and 64; 3D uses 5 through 15.
 
 | Constraint | Works in | What it does |
 |---|---|---|
+| `ice[=P]` | 2D, 3D | P percent of cells are ice (default 15, from 1 to 50), each a blue MiniGrid `Floor`, laid in patches along the passages with one patch on the route to the goal. A move that enters ice keeps sliding in the same direction until it enters a cell without ice or the next cell is blocked (a wall, or a locked door), and the model stops there. A whole slide counts as one move, so ice on a junction can carry the model past the turn it wanted. A layout is only used if the goal can be reached from every cell the model can reach, so ice never traps the model for good. The model sees whether it stands on ice and which neighboring cells are icy, and a slide is reported in `events`. The index records ice cells, slides, and cells slid. |
 | `doors_keys[=N]` | 2D, 3D | N locked doors (default 1, at most 6), each a MiniGrid `Door` on the only route to the goal. Its `Key` starts in a side branch before it, so every door costs a detour. The model is told where every key is and sees a door when it is next to it. Walking onto a key picks it up, and the model holds one key at a time (picking up another swaps them). Walking into the door with its key unlocks it for good and uses up the key. In 3D, doors sit on passages within a floor. The index records door bumps and doors opened. |
 
 ### Planned, not available yet
 
 These come from the project plan and cannot be run yet:
 
-- Ice (slippery tiles that keep the model sliding until it hits something)
 - Traps (MiniGrid `Lava`, ending the episode)
 - Mud (passable tiles that cost extra moves)
 - Limited energy
@@ -148,9 +151,11 @@ These come from the project plan and cannot be run yet:
 
 Write a `Constraint` subclass in `minigrid/mazes/constraints/` and add it to
 `REGISTRY` there. A constraint places its objects, keeps a hashable state,
-decides each move (`enter`), adds observation fields and prompt text, reports
-metrics, and draws itself on the replay. The solver, runner, recording, replay
-check, and renderer need no changes. `doors_keys.py` is the worked example.
+decides each move (`enter`), can carry a move on in the same direction
+(`slides`), adds observation fields and prompt text, reports metrics, and draws
+itself on the replay. The solver, runner, recording, replay check, and renderer
+need no changes. `doors_keys.py` is the worked example for objects and state;
+`ice.py` is the example for a rule that changes where a move ends.
 Then add it to the tables above.
 
 ## What the model sees
@@ -159,14 +164,16 @@ The model has one tool, `move`, which takes one of the maze's directions
 (`north`, `south`, `east`, `west`, plus `up` and `down` in 3D). After every move
 it receives its position, the goal, and `wall_distances`: how many open cells lie
 in a straight line in each direction (0 means a wall). Constraints add their own
-fields, such as `carrying`, `keys`, and `doors`. A move into a wall is allowed but
-blocked. It counts as an attempt and a wall hit.
+fields, such as `carrying`, `keys`, and `doors`, or `on_ice` and `ice`. A move
+into a wall is allowed but blocked. It counts as an attempt and a wall hit. A
+slide on ice is one attempt however far it goes, and only the cell where it
+stops counts toward the visit limit.
 
 An episode ends when the model reaches the goal, enters any cell for the tenth
 time, or uses three attempts per cell. **Efficiency** is the optimal number of
 moves divided by the attempts used, on solved runs. The optimal path is found by
 a search that follows the same rules as the model, so with doors it includes
-fetching the keys.
+fetching the keys, and with ice it uses the slides.
 
 Each episode runs in a fresh, isolated session with the client's own tools
 (shell, files, web) turned off, so the model can only call `move`.

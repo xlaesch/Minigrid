@@ -91,6 +91,8 @@ class Step:
     events: list[str] = field(default_factory=list)
     blocked_by: str | None = None
     cost: int = 1
+    path: list[Position] = field(default_factory=list)
+    """Every cell entered, ending with the destination (more than one on a slide)."""
 
 
 class Maze:
@@ -152,6 +154,9 @@ class Maze:
         self.attempts = 0
         self.reversals = 0
         self.blocked: Counter[str] = Counter()
+        self.slides = 0
+        """Moves that carried on past the first cell, such as on ice."""
+        self.cells_slid = 0
         self.outcome: MazeOutcome | None = None
         self.last_direction: Direction | None = None
         self.last_blocked = False
@@ -330,21 +335,52 @@ class Maze:
     # ---- rules ----------------------------------------------------------------
 
     def step(self, position: Position, states: tuple, direction: Direction) -> Step:
-        """Apply one move under walls and then every constraint, in order."""
-        other = self.opening(position, direction)
-        if other is None:
-            return Step(None, states, blocked_by="wall")
-        updated = list(states)
+        """Apply one move under walls and then every constraint, in order.
+
+        If a constraint says the cell entered slides (ice), the move carries on
+        in the same direction until a cell does not slide or the next cell is
+        blocked. A slide is still one move.
+        """
+        current = position
+        updated = tuple(states)
         events: list[str] = []
         cost = 1
-        for index, constraint in enumerate(self.constraints):
-            entry = constraint.enter(self, position, direction, other, updated[index])
-            if entry.blocked_by is not None:
-                return Step(None, states, blocked_by=entry.blocked_by)
-            updated[index] = entry.state
-            events += entry.events
-            cost += entry.extra_cost
-        return Step(other, tuple(updated), events, None, cost)
+        path: list[Position] = []
+        while True:
+            other = self.opening(current, direction)
+            blocked_by = "wall" if other is None else None
+            entered = list(updated)
+            new_events: list[str] = []
+            extra = 0
+            if other is not None:
+                for index, constraint in enumerate(self.constraints):
+                    entry = constraint.enter(
+                        self, current, direction, other, entered[index]
+                    )
+                    if entry.blocked_by is not None:
+                        blocked_by = entry.blocked_by
+                        break
+                    entered[index] = entry.state
+                    new_events += entry.events
+                    extra += entry.extra_cost
+            if blocked_by is not None:
+                if not path:
+                    return Step(None, states, blocked_by=blocked_by)
+                break
+            assert other is not None
+            current, updated = other, tuple(entered)
+            events += new_events
+            cost += extra
+            path.append(current)
+            if not any(
+                constraint.slides(self, current, direction, state)
+                for constraint, state in zip(self.constraints, updated)
+            ):
+                break
+        if len(path) > 1:
+            cells = len(path) - 1
+            events.append(f"slid {cells} more cell{'s' if cells > 1 else ''} {direction}")
+        return Step(current, updated, events, None, cost, path)
 
     def passage(self, position: Position, direction: Direction) -> Position | None:
         """Where a move from ``position`` would lead now, or None if blocked."""
@@ -408,7 +444,7 @@ class Maze:
                 result = self.step(current, self.states, direction)
                 if result.destination is None:
                     break
-                distance += 1
+                distance += len(result.path)
                 current = result.destination
             distances[direction] = distance
         observation = {
@@ -451,6 +487,9 @@ class Maze:
                 if before != after:
                     constraint.sync(self, before, after)
             self.states = result.states
+            if len(result.path) > 1:
+                self.slides += 1
+                self.cells_slid += len(result.path) - 1
             if result.destination == self._previous_position:
                 self.reversals += 1
             self._previous_position = self.position

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 from minigrid.mazes.constraints.base import Constraint, Entry
 from minigrid.mazes.constraints.doors_keys import DoorsKeys
+from minigrid.mazes.constraints.ice import Ice
 
 REGISTRY: dict[str, type[Constraint]] = {
     DoorsKeys.name: DoorsKeys,
+    Ice.name: Ice,
 }
 
 
